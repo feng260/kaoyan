@@ -1,5 +1,13 @@
 package com.yanzhong.app.ui.plan
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,6 +67,7 @@ import com.yanzhong.app.ui.guide.planGuide
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.CompletionCircle
 import com.yanzhong.app.ui.theme.CONTENT_MAX_WIDTH
 import com.yanzhong.app.ui.theme.CoralRed
@@ -161,80 +171,108 @@ fun PlanScreen(padding: PaddingValues, navController: NavHostController) {
             }
 
             item(key = "server-plan") {
-                when (displayState) {
-                    PlanDisplayState.READY -> Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        planError?.let { message ->
-                            PlanErrorBanner(
-                                message = message,
-                                onRetry = vm::refreshPlan,
-                                onDismiss = vm::clearPlanError
-                            )
+                AnimatedContent(
+                    targetState = displayState,
+                    modifier = Modifier.fillMaxWidth(),
+                    transitionSpec = {
+                        (fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) +
+                            slideInVertically(tween(AppMotion.State, easing = AppMotion.EnterEasing)) { it / 32 }) togetherWith
+                            fadeOut(tween(AppMotion.Tab))
+                    },
+                    label = "plan-display-state"
+                ) { currentState ->
+                    when (currentState) {
+                        PlanDisplayState.READY -> {
+                            val readyPlan = serverPlan
+                            if (readyPlan == null) {
+                                PlanLoadingCard()
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    AnimatedContent(
+                                        targetState = planError,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        transitionSpec = {
+                                            (fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) +
+                                                expandVertically(tween(AppMotion.State, easing = AppMotion.EnterEasing))) togetherWith
+                                                (fadeOut(tween(AppMotion.Tab)) +
+                                                    shrinkVertically(tween(AppMotion.Tab)))
+                                        },
+                                        label = "plan-inline-error"
+                                    ) { message ->
+                                        if (message != null) {
+                                            PlanErrorBanner(
+                                                message = message,
+                                                onRetry = vm::refreshPlan,
+                                                onDismiss = vm::clearPlanError
+                                            )
+                                        }
+                                    }
+                                    // 教练卡:服务端体检发现需要干预时,把一句话建议直接带进调整对话
+                                    checkup?.suggestedMessage?.takeIf { it.isNotBlank() }?.let { prefill ->
+                                        PlanCoachCard(
+                                            message = checkup?.suggestion?.takeIf { it.isNotBlank() } ?: prefill,
+                                            onAdjust = { navController.navigate(Routes.planInterview("adjust", prefill)) }
+                                        )
+                                    }
+                                    ServerPlanSummary(
+                                        plan = readyPlan,
+                                        today = todayDate,
+                                        updatingItemId = updatingItemId,
+                                        latestAdjustment = latestAdjustment,
+                                        undoing = undoing,
+                                        editingItem = editingItem,
+                                        addingAtDate = addingAtDate,
+                                        editBusy = editBusy,
+                                        editError = editError,
+                                        editSuggestShrinkMinutes = editSuggestShrinkMinutes,
+                                        onUndo = vm::undoLatestAdjustment,
+                                        onToggle = vm::toggleItem,
+                                        onOpenEditor = vm::openEditor,
+                                        onStartAdding = vm::startAdding,
+                                        onCloseEditor = vm::closeEditor,
+                                        onEditItem = vm::editItem,
+                                        onAddItem = vm::addItem,
+                                        onDeleteItem = vm::deleteItem,
+                                        onOpenSetup = { navController.navigate(Routes.planSetup()) },
+                                        onOpenAssistant = {
+                                            // 显式声明「调整模式」:面谈页只看有没有生效计划的话,这条入口也会被猜成制定
+                                            navController.navigate(Routes.planInterview("adjust"))
+                                        },
+                                        onOpenDocument = { navController.navigate(Routes.PLAN_DOCUMENT) },
+                                        onOpenHistory = { navController.navigate(Routes.PLAN_HISTORY) }
+                                    )
+                                }
+                            }
                         }
-                        // 教练卡:服务端体检发现需要干预时,把一句话建议直接带进调整对话
-                        checkup?.suggestedMessage?.takeIf { it.isNotBlank() }?.let { prefill ->
-                            PlanCoachCard(
-                                message = checkup?.suggestion?.takeIf { it.isNotBlank() } ?: prefill,
-                                onAdjust = { navController.navigate(Routes.planInterview("adjust", prefill)) }
-                            )
-                        }
-                        ServerPlanSummary(
-                            plan = serverPlan!!,
-                            today = todayDate,
-                            updatingItemId = updatingItemId,
-                            latestAdjustment = latestAdjustment,
-                            undoing = undoing,
-                            editingItem = editingItem,
-                            addingAtDate = addingAtDate,
-                            editBusy = editBusy,
-                            editError = editError,
-                            editSuggestShrinkMinutes = editSuggestShrinkMinutes,
-                            onUndo = vm::undoLatestAdjustment,
-                            onToggle = vm::toggleItem,
-                            onOpenEditor = vm::openEditor,
-                            onStartAdding = vm::startAdding,
-                            onCloseEditor = vm::closeEditor,
-                            onEditItem = vm::editItem,
-                            onAddItem = vm::addItem,
-                            onDeleteItem = vm::deleteItem,
-                            onOpenSetup = { navController.navigate(Routes.planSetup()) },
-                            onOpenAssistant = {
-                                // 显式声明「调整模式」:面谈页只看有没有生效计划的话,这条入口也会被猜成制定
-                                navController.navigate(Routes.planInterview("adjust"))
-                            },
-                            onOpenDocument = { navController.navigate(Routes.PLAN_DOCUMENT) },
-                            onOpenHistory = { navController.navigate(Routes.PLAN_HISTORY) }
+                        PlanDisplayState.LOGIN_REQUIRED -> PlanActionCard(
+                            icon = AppIcons.CloudUpload,
+                            title = "登录后就有了云端计划",
+                            desc = "计划存在账号里，换台设备登录还是同一份。",
+                            primaryLabel = "前往登录",
+                            onPrimary = { navController.navigate(Routes.ACCOUNT) }
                         )
+                        PlanDisplayState.NO_PLAN -> PlanActionCard(
+                            icon = AppIcons.Chat,
+                            title = "还没有学习计划",
+                            desc = "和 AI 聊 5 分钟，按目标院校与每天可用时间排一份全程计划。",
+                            primaryLabel = "开始制定",
+                            onPrimary = { navController.navigate(Routes.planInterview()) },
+                            secondaryLabel = "看历史计划",
+                            onSecondary = { navController.navigate(Routes.PLAN_HISTORY) }
+                        )
+                        PlanDisplayState.NETWORK_ERROR -> PlanActionCard(
+                            icon = AppIcons.Info,
+                            title = "未能读取云端计划",
+                            desc = if (planError?.contains("timeout", ignoreCase = true) == true) {
+                                "请求超时，稍后再试"
+                            } else {
+                                "网络或服务暂时不可用"
+                            },
+                            primaryLabel = "重试",
+                            onPrimary = vm::refreshPlan
+                        )
+                        PlanDisplayState.LOADING -> PlanLoadingCard()
                     }
-                    PlanDisplayState.LOGIN_REQUIRED -> PlanActionCard(
-                        icon = AppIcons.CloudUpload,
-                        title = "登录后就有了云端计划",
-                        desc = "计划存在账号里，换台设备登录还是同一份。",
-                        primaryLabel = "前往登录",
-                        onPrimary = { navController.navigate(Routes.ACCOUNT) }
-                    )
-                    PlanDisplayState.NO_PLAN -> PlanActionCard(
-                        icon = AppIcons.Chat,
-                        title = "还没有学习计划",
-                        desc = "和 AI 聊 5 分钟，按目标院校与每天可用时间排一份全程计划。",
-                        primaryLabel = "开始制定",
-                        onPrimary = { navController.navigate(Routes.planInterview()) },
-                        secondaryLabel = "看历史计划",
-                        onSecondary = { navController.navigate(Routes.PLAN_HISTORY) }
-                    )
-                    PlanDisplayState.NETWORK_ERROR -> PlanActionCard(
-                        icon = AppIcons.Info,
-                        title = "未能读取云端计划",
-                        desc = if (planError?.contains("timeout", ignoreCase = true) == true) {
-                            "请求超时，稍后再试"
-                        } else {
-                            "网络或服务暂时不可用"
-                        },
-                        primaryLabel = "重试",
-                        onPrimary = vm::refreshPlan
-                    )
-                    PlanDisplayState.LOADING -> PlanLoadingCard()
                 }
             }
         }
@@ -256,22 +294,30 @@ private fun PlanActionCard(
     onSecondary: (() -> Unit)? = null
 ) {
     GuideAnchor(GuideAnchors.PLAN_ACTION_CARD) {
-        AppCard {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
-                Text(title, style = MaterialTheme.typography.titleMedium)
+        AppCard(contentPadding = PaddingValues(20.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Text(title, style = MaterialTheme.typography.titleLarge)
                 Text(
                     desc,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
+                    maxLines = 3
                 )
-                PrimaryButton(primaryLabel, onPrimary, icon = AppIcons.Sparkles)
+                PrimaryButton(primaryLabel, onPrimary)
                 if (secondaryLabel != null && onSecondary != null) {
                     TextAction(secondaryLabel, onSecondary, modifier = Modifier.fillMaxWidth())
                 }
@@ -310,7 +356,8 @@ private fun PlanCoachCard(message: String, onAdjust: () -> Unit) {
 
 /** 加载卡:三条骨架直接示意"计划即将铺开",不转圈也不整卡脉冲 */
 @Composable
-private fun PlanLoadingCard() {    AppCard {
+private fun PlanLoadingCard() {
+    AppCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SkeletonBlock(Modifier.fillMaxWidth(), height = 14.dp)
             SkeletonBlock(Modifier.fillMaxWidth(0.72f), height = 14.dp)
@@ -519,16 +566,32 @@ private fun ServerPlanSummary(
                 DayAgendaSummary(agenda)
             }
             Spacer(Modifier.height(4.dp))
-            if (dayItems.isEmpty()) {
-                EmptyState(icon = AppIcons.Calendar, title = "这一天没有安排", compact = true)
-            } else {
-                agenda.slots.forEachIndexed { slotIndex, slot ->
-                    if (slotIndex > 0) Spacer(Modifier.height(6.dp))
-                    AgendaSlotHeader(slot)
-                    slot.items.forEachIndexed { index, entry ->
-                        if (index > 0) RowDivider(startIndent = 48.dp)
-                        AgendaTaskRow(entry = entry, busy = busy,
-                            onToggle = onToggle, onEdit = onOpenEditor)
+            AnimatedContent(
+                targetState = dayItems.isEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+                transitionSpec = {
+                    fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) togetherWith
+                        fadeOut(tween(AppMotion.Tab))
+                },
+                label = "plan-day-state"
+            ) { empty ->
+                if (empty) {
+                    EmptyState(icon = AppIcons.Calendar, title = "这一天没有安排", compact = true)
+                } else {
+                    Column {
+                        agenda.slots.forEachIndexed { slotIndex, slot ->
+                            if (slotIndex > 0) Spacer(Modifier.height(6.dp))
+                            AgendaSlotHeader(slot)
+                            slot.items.forEachIndexed { index, entry ->
+                                if (index > 0) RowDivider(startIndent = 48.dp)
+                                AgendaTaskRow(
+                                    entry = entry,
+                                    busy = busy,
+                                    onToggle = onToggle,
+                                    onEdit = onOpenEditor
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -655,6 +718,7 @@ private fun AgendaTaskRow(
         Column(
             Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
                 .clickable(enabled = !busy) { onEdit(item) }
                 .padding(vertical = 6.dp)
         ) {

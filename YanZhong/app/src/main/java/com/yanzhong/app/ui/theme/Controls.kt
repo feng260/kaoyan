@@ -1,14 +1,21 @@
 package com.yanzhong.app.ui.theme
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +66,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
@@ -91,21 +102,30 @@ fun MetricTile(
         MaterialTheme.colorScheme.onSurfaceVariant
     }
     Column(modifier) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                value,
-                style = if (compact) MetricCompactStyle else MaterialTheme.typography.headlineMedium,
-                color = valueColor,
-                maxLines = 1
-            )
-            if (unit.isNotEmpty()) {
-                Spacer(Modifier.width(2.dp))
+        AnimatedContent(
+            targetState = value to unit,
+            transitionSpec = {
+                fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) togetherWith
+                    fadeOut(tween(AppMotion.Press))
+            },
+            label = "metric-value"
+        ) { (currentValue, currentUnit) ->
+            Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    unit,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = labelColor,
-                    modifier = Modifier.padding(bottom = 2.dp)
+                    currentValue,
+                    style = if (compact) MetricCompactStyle else MaterialTheme.typography.headlineMedium,
+                    color = valueColor,
+                    maxLines = 1
                 )
+                if (currentUnit.isNotEmpty()) {
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        currentUnit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = labelColor,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
             }
         }
         Spacer(Modifier.height(2.dp))
@@ -151,7 +171,7 @@ fun ProgressLine(
 ) {
     val animated by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(300),
+        animationSpec = tween(AppMotion.Progress, easing = AppMotion.StateEasing),
         label = "progress-line"
     )
     Box(
@@ -188,14 +208,23 @@ fun SegmentedChips(
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             val shape = RoundedCornerShape(999.dp)
+            val containerColor by animateColorAsState(
+                targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surface,
+                animationSpec = tween(AppMotion.State),
+                label = "segment-container"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = tween(AppMotion.State),
+                label = "segment-content"
+            )
             Box(
                 modifier = Modifier
                     .height(48.dp)
                     .clip(shape)
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface
-                    )
+                    .background(containerColor)
                     .then(
                         if (selected) Modifier
                         else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
@@ -211,8 +240,7 @@ fun SegmentedChips(
                 Text(
                     label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = contentColor
                 )
             }
         }
@@ -314,12 +342,40 @@ fun PrimaryButton(
     loading: Boolean = false,
     icon: ImageVector? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.medium
+    val active = enabled && !loading
+    val isBrand = colors.primary == BrandPrimary || colors.primary == BrandPrimaryDark
+    val background = if (!enabled) {
+        SolidColor(colors.surfaceVariant)
+    } else if (isBrand) {
+        Brush.linearGradient(BrandGradient)
+    } else {
+        SolidColor(colors.primary)
+    }
     Button(
         onClick = onClick,
-        enabled = enabled && !loading,
-        shape = MaterialTheme.shapes.medium,
+        enabled = active,
+        shape = shape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            contentColor = if (isBrand) Color.White else colors.onPrimary,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = if (loading && enabled) {
+                if (isBrand) Color.White else colors.onPrimary
+            } else {
+                colors.onSurfaceVariant.copy(alpha = 0.58f)
+            }
+        ),
+        interactionSource = interactionSource,
         contentPadding = PaddingValues(horizontal = 20.dp),
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .pressFeedback(interactionSource, active)
+            .shadow(if (enabled) 8.dp else 0.dp, shape, clip = false)
+            .background(background, shape)
     ) {
         if (loading) {
             CircularProgressIndicator(
@@ -346,6 +402,7 @@ fun SecondaryButton(
     danger: Boolean = false,
     icon: ImageVector? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     val borderColor = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant
     OutlinedButton(
@@ -354,8 +411,12 @@ fun SecondaryButton(
         shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
         border = BorderStroke(1.dp, if (enabled) borderColor else borderColor.copy(alpha = 0.38f)),
+        interactionSource = interactionSource,
         contentPadding = PaddingValues(horizontal = 20.dp),
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .pressFeedback(interactionSource, enabled)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -363,6 +424,20 @@ fun SecondaryButton(
         }
         Text(text, style = MaterialTheme.typography.labelLarge)
     }
+}
+
+@Composable
+private fun Modifier.pressFeedback(
+    interactionSource: MutableInteractionSource,
+    enabled: Boolean
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && pressed) 0.97f else 1f,
+        animationSpec = tween(AppMotion.Press, easing = AppMotion.StateEasing),
+        label = "button-press"
+    )
+    return scale(scale)
 }
 
 @Composable

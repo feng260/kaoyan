@@ -11,7 +11,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -29,36 +31,32 @@ val AppShapes = Shapes(
 
 private val LightScheme = lightColorScheme(
     primary = BrandPrimary,
-    onPrimary = androidx.compose.ui.graphics.Color.White,
+    onPrimary = Color.White,
     primaryContainer = BrandContainer,
-    onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFF10144A),
-    secondary = SubjectCsColor,
-    onSecondary = androidx.compose.ui.graphics.Color.White,
-    secondaryContainer = androidx.compose.ui.graphics.Color(0xFFCFF2EA),
-    onSecondaryContainer = androidx.compose.ui.graphics.Color(0xFF003731),
-    tertiary = TomatoOrange,
-    onTertiary = androidx.compose.ui.graphics.Color.White,
-    tertiaryContainer = androidx.compose.ui.graphics.Color(0xFFFFDBD1),
-    onTertiaryContainer = androidx.compose.ui.graphics.Color(0xFF3E0A02),
-    background = androidx.compose.ui.graphics.Color(0xFFF7F7FB),
-    onBackground = androidx.compose.ui.graphics.Color(0xFF1A1B26),
-    surface = androidx.compose.ui.graphics.Color.White,
-    onSurface = androidx.compose.ui.graphics.Color(0xFF1A1B26),
-    surfaceVariant = androidx.compose.ui.graphics.Color(0xFFEDEEF4),
-    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFF565A72),
-    outline = androidx.compose.ui.graphics.Color(0xFFC6C8D4),
+    onPrimaryContainer = Color(0xFF2E2C4B),
+    secondary = Color(0xFF716E92),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFEEEEF5),
+    onSecondaryContainer = Color(0xFF343247),
+    tertiary = Color(0xFF825A7A),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFF4E5EF),
+    onTertiaryContainer = Color(0xFF442236),
+    background = Color(0xFFF8F9FC),
+    onBackground = Color(0xFF202238),
+    surface = Color.White,
+    onSurface = Color(0xFF202238),
+    surfaceVariant = Color(0xFFEFF0F6),
+    onSurfaceVariant = Color(0xFF707487),
+    outline = Color(0xFF9B9DAC),
     error = WarnRed,
     errorContainer = WarnRedContainer,
-    // ---- 以下 8 个槽位此前未覆盖,会漏出 Material 默认灰,与自定义靛蓝体系不一致 ----
-    onError = androidx.compose.ui.graphics.Color.White,
+    onError = Color.White,
     onErrorContainer = WarnRedContent,
-    // 承载全部 divider 与描边,取比 outline 更浅一档
-    outlineVariant = androidx.compose.ui.graphics.Color(0xFFE2E4EC),
-    // Snackbar 等反色表面的底色/字色
-    inverseSurface = androidx.compose.ui.graphics.Color(0xFF1A1B26),
-    inverseOnSurface = androidx.compose.ui.graphics.Color(0xFFF2F2F7),
+    outlineVariant = Color(0xFFE3E4EB),
+    inverseSurface = Color(0xFF202238),
+    inverseOnSurface = Color(0xFFF2F2F7),
     inversePrimary = BrandPrimaryDark,
-    // 影响 Card/TextField 的 elevation 叠加色,取主色以保持品牌一致
     surfaceTint = BrandPrimary,
     scrim = Color(0x52000000)
 )
@@ -66,32 +64,31 @@ private val LightScheme = lightColorScheme(
 /** 深色:低饱和靛蓝底,非纯灰(PRD 5.4) */
 private val DarkScheme = darkColorScheme(
     primary = BrandPrimaryDark,
-    onPrimary = androidx.compose.ui.graphics.Color(0xFF10144A),
+    onPrimary = Color(0xFF25243B),
     primaryContainer = BrandContainerDark,
-    onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFFE2E4FF),
-    secondary = androidx.compose.ui.graphics.Color(0xFF6ED3BE),
-    onSecondary = androidx.compose.ui.graphics.Color(0xFF003731),
-    secondaryContainer = androidx.compose.ui.graphics.Color(0xFF005046),
-    onSecondaryContainer = androidx.compose.ui.graphics.Color(0xFFCFF2EA),
-    tertiary = androidx.compose.ui.graphics.Color(0xFFFFB4A3),
-    onTertiary = androidx.compose.ui.graphics.Color(0xFF3E0A02),
-    tertiaryContainer = androidx.compose.ui.graphics.Color(0xFF6E3126),
-    onTertiaryContainer = androidx.compose.ui.graphics.Color(0xFFFFDBD1),
+    onPrimaryContainer = Color(0xFFF0EEFA),
+    secondary = Color(0xFFB8B5CC),
+    onSecondary = Color(0xFF2E2C40),
+    secondaryContainer = Color(0xFF303145),
+    onSecondaryContainer = Color(0xFFE4E2EF),
+    tertiary = Color(0xFFE0B7D0),
+    onTertiary = Color(0xFF432537),
+    tertiaryContainer = Color(0xFF5C3A4E),
+    onTertiaryContainer = Color(0xFFF4E5EF),
     background = DarkBackground,
-    onBackground = androidx.compose.ui.graphics.Color(0xFFE6E7F0),
+    onBackground = Color(0xFFEDEEF6),
     surface = DarkSurface,
-    onSurface = androidx.compose.ui.graphics.Color(0xFFE6E7F0),
+    onSurface = Color(0xFFEDEEF6),
     surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFA8ABC8),
-    outline = DarkOutline,
-    error = androidx.compose.ui.graphics.Color(0xFFFFB4AB),
-    errorContainer = androidx.compose.ui.graphics.Color(0xFF93000A),
-    // ---- 补齐 8 个槽位,与 LightScheme 一一对应 ----
-    onError = androidx.compose.ui.graphics.Color(0xFF690005),
-    onErrorContainer = androidx.compose.ui.graphics.Color(0xFFFFDAD6),
-    outlineVariant = androidx.compose.ui.graphics.Color(0xFF2A2E4F),
-    inverseSurface = androidx.compose.ui.graphics.Color(0xFFE6E7F0),
-    inverseOnSurface = androidx.compose.ui.graphics.Color(0xFF2A2C3C),
+    onSurfaceVariant = Color(0xFFB2B4C5),
+    outline = Color(0xFF85889E),
+    error = Color(0xFFFFB4AB),
+    errorContainer = Color(0xFF93000A),
+    onError = Color(0xFF690005),
+    onErrorContainer = Color(0xFFFFDAD6),
+    outlineVariant = DarkOutline,
+    inverseSurface = Color(0xFFEDEEF6),
+    inverseOnSurface = Color(0xFF2A2C3C),
     inversePrimary = BrandPrimary,
     surfaceTint = BrandPrimaryDark,
     scrim = Color(0x8A000000)
@@ -142,6 +139,22 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 fun actionCardGradient(): List<Color> {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return if (dark) listOf(CtaStartDark, CtaEndDark) else listOf(CtaStart, CtaEnd)
+}
+
+/** 主界面环境背景：顶部轻微品牌环境光，向下迅速回落到阅读底色。 */
+@Composable
+fun appScreenBrush(): Brush {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < 0.5f
+    val glow = colors.primaryContainer.copy(alpha = if (dark) 0.5f else 0.62f)
+        .compositeOver(colors.background)
+    return Brush.verticalGradient(
+        colorStops = arrayOf(
+            0f to glow,
+            0.34f to colors.background,
+            1f to colors.background
+        )
+    )
 }
 
 /** 内嵌槽统一底色:图表底、次级块、输入框底色都从这里取 */

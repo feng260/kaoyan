@@ -3,6 +3,12 @@ package com.yanzhong.app.ui.plan
 import android.annotation.SuppressLint
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +69,7 @@ import com.yanzhong.app.data.remote.PlanItemDto
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.OptionChip
 import com.yanzhong.app.ui.theme.PillTone
 import com.yanzhong.app.ui.theme.PrimaryButton
@@ -70,6 +77,7 @@ import com.yanzhong.app.ui.theme.SecondaryButton
 import com.yanzhong.app.ui.theme.StatusPill
 import com.yanzhong.app.ui.theme.SubPageHeader
 import com.yanzhong.app.ui.theme.TextAction
+import com.yanzhong.app.ui.theme.appScreenBrush
 import java.time.LocalDate
 
 @Composable
@@ -125,7 +133,7 @@ fun PlanInterviewScreen(
     BackHandler(adjustPreview && state.phase == InterviewPhase.CHATTING) { adjustPreview = false }
     LaunchedEffect(state.adjustment) { if (state.adjustment == null) adjustPreview = false }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(Modifier.fillMaxSize().background(appScreenBrush())) {
         SubPageHeader(
             title = if (fullscreen) "全屏预览 · DRAFT"
             else if (state.mode == InterviewMode.ADJUST) "AI 行程小助手" else "AI 备考面谈",
@@ -145,7 +153,15 @@ fun PlanInterviewScreen(
         }
         when (state.phase) {
             InterviewPhase.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "正在准备面谈…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             InterviewPhase.NEED_PROFILE -> Column(Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center) {
@@ -216,7 +232,7 @@ fun PlanInterviewScreen(
                     Column(Modifier.fillMaxWidth()) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            state.error?.let { ErrorRow(it, vm::retry, vm::dismissError) }
+                            InterviewError(state.error, vm::retry, vm::dismissError)
                             if (state.mode == InterviewMode.ADJUST && !state.busy) {
                                 QuickAdjustmentsRow(onSend = vm::send)
                                 Spacer(Modifier.height(8.dp))
@@ -696,7 +712,7 @@ private fun ColumnScope.DraftContent(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 if (!fullscreen) {
-                    error?.let { ErrorRow(it, onRetry, onDismiss) }
+                    InterviewError(error, onRetry, onDismiss)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SecondaryButton(text = "回聊天更正", onClick = onChat, modifier = Modifier.weight(1f))
                         SecondaryButton(text = "改档案重生成", onClick = onProfile, modifier = Modifier.weight(1f))
@@ -776,7 +792,7 @@ private fun AdjustmentPreviewColumn(
             Column(Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    state.error?.let { ErrorRow(it, onRetry, onDismiss) }
+                    InterviewError(state.error, onRetry, onDismiss)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SecondaryButton(text = "回聊天", onClick = onBack, modifier = Modifier.weight(1f))
                         PrimaryButton(
@@ -790,6 +806,17 @@ private fun AdjustmentPreviewColumn(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InterviewError(error: String?, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    AnimatedVisibility(
+        visible = error != null,
+        enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+        exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+    ) {
+        error?.let { ErrorRow(it, onRetry, onDismiss) }
     }
 }
 

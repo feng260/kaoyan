@@ -2,14 +2,15 @@ package com.yanzhong.app.ui.nav
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,10 +26,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -43,6 +42,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,6 +66,8 @@ import com.yanzhong.app.ui.mine.MineScreen
 import com.yanzhong.app.ui.plan.PlanScreen
 import com.yanzhong.app.ui.stats.StatsScreen
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
+import com.yanzhong.app.ui.theme.appScreenBrush
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -154,13 +157,15 @@ fun YanZhongAppRoot(startDestination: String = Routes.HOME) {
         LocalGuideController provides guideController,
         LocalGuideTargets provides guideController.targets
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(appScreenBrush())) {
             Row(Modifier.fillMaxSize()) {
                 // 平板:左侧导航栏(Material 适配规范);手机:底部导航栏
                 if (tablet && showNav) {
                     YanZhongNavRail(navController)
                 }
                 Scaffold(
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     bottomBar = {
                         if (!tablet && showNav) {
                             YanZhongBottomBar(navController)
@@ -177,37 +182,37 @@ fun YanZhongAppRoot(startDestination: String = Routes.HOME) {
                             // 专注运行中(timerRunning)会令底部导航隐藏 / Scaffold 高度突变,
                             // 那种情况下横向位移会和高度变化叠加成一次跳动,所以强制退化为纯淡入。
                             enterTransition = {
-                                if (timerRunning) fadeIn(tween(140))
-                                else fadeIn(tween(180)) +
-                                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 12 }
+                                if (timerRunning) fadeIn(tween(AppMotion.Tab))
+                                else fadeIn(tween(AppMotion.Tab)) +
+                                    slideInHorizontally(tween(AppMotion.State, easing = AppMotion.EnterEasing)) { it / 12 }
                             },
                             exitTransition = { fadeOut(tween(120)) },
-                            popEnterTransition = { fadeIn(tween(180)) },
+                            popEnterTransition = { fadeIn(tween(AppMotion.Tab)) },
                             popExitTransition = {
-                                if (timerRunning) fadeOut(tween(140))
-                                else fadeOut(tween(180)) +
-                                    slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 12 }
+                                if (timerRunning) fadeOut(tween(AppMotion.Tab))
+                                else fadeOut(tween(AppMotion.Tab)) +
+                                    slideOutHorizontally(tween(AppMotion.State, easing = AppMotion.EnterEasing)) { it / 12 }
                             }
                         ) {
                             // 5 个 tab 之间只做淡入淡出:横滑会让人误以为它们是左右相邻的页面
-                            composable(Routes.HOME, enterTransition = { fadeIn(tween(140)) },
-                                exitTransition = { fadeOut(tween(100)) }) {
+                            composable(Routes.HOME, enterTransition = { fadeIn(tween(AppMotion.Tab)) },
+                                exitTransition = { fadeOut(tween(AppMotion.Press)) }) {
                                 HomeScreen(padding, navController)
                             }
-                            composable(Routes.PLAN, enterTransition = { fadeIn(tween(140)) },
-                                exitTransition = { fadeOut(tween(100)) }) {
+                            composable(Routes.PLAN, enterTransition = { fadeIn(tween(AppMotion.Tab)) },
+                                exitTransition = { fadeOut(tween(AppMotion.Press)) }) {
                                 PlanScreen(padding, navController)
                             }
-                            composable(Routes.FOCUS, enterTransition = { fadeIn(tween(140)) },
-                                exitTransition = { fadeOut(tween(100)) }) {
+                            composable(Routes.FOCUS, enterTransition = { fadeIn(tween(AppMotion.Tab)) },
+                                exitTransition = { fadeOut(tween(AppMotion.Press)) }) {
                                 FocusScreen(padding)
                             }
-                            composable(Routes.STATS, enterTransition = { fadeIn(tween(140)) },
-                                exitTransition = { fadeOut(tween(100)) }) {
+                            composable(Routes.STATS, enterTransition = { fadeIn(tween(AppMotion.Tab)) },
+                                exitTransition = { fadeOut(tween(AppMotion.Press)) }) {
                                 StatsScreen(padding)
                             }
-                            composable(Routes.MINE, enterTransition = { fadeIn(tween(140)) },
-                                exitTransition = { fadeOut(tween(100)) }) {
+                            composable(Routes.MINE, enterTransition = { fadeIn(tween(AppMotion.Tab)) },
+                                exitTransition = { fadeOut(tween(AppMotion.Press)) }) {
                                 MineScreen(padding, navController)
                             }
                             composable(Routes.SUPERMODE) {
@@ -388,10 +393,14 @@ private fun YanZhongBottomBar(navController: NavHostController) {
     val currentRoute = backStack?.destination?.route
     val colors = MaterialTheme.colorScheme
     GuideAnchor(GuideAnchors.NAV_BAR, expandTop = 38.dp) {
-        Box {
-            Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 18.dp)) {
+            Surface(
+                color = colors.surface.copy(alpha = 0.97f),
+                shape = RoundedCornerShape(22.dp),
+                shadowElevation = 12.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(Modifier.navigationBarsPadding()) {
-                    HorizontalDivider(color = colors.outlineVariant)
                     Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.BottomCenter) {
                         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             BottomTab(
@@ -478,8 +487,17 @@ private fun BottomTab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val color = if (selected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.onSurfaceVariant
+    val color by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(AppMotion.State),
+        label = "tab-color"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.06f else 1f,
+        animationSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
+        label = "tab-icon"
+    )
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -487,7 +505,12 @@ private fun BottomTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = color,
+            modifier = Modifier.size(22.dp).scale(scale)
+        )
         Spacer(Modifier.height(3.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = color)
     }
@@ -500,13 +523,16 @@ private fun FocusFab(navController: NavHostController, modifier: Modifier = Modi
     val timer by app.engine.state.collectAsState()
     AnimatedContent(
         targetState = timer.isRunning,
-        transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) },
+        transitionSpec = {
+            fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) togetherWith
+                fadeOut(tween(AppMotion.Tab))
+        },
         label = "focus-fab",
         modifier = modifier
     ) { running ->
         FloatingActionButton(
             onClick = { navigateTab(navController, Routes.FOCUS) },
-            shape = CircleShape,
+            shape = RoundedCornerShape(18.dp),
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.size(56.dp)

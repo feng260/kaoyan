@@ -1,8 +1,10 @@
 package com.yanzhong.app.ui.home
 
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -16,11 +18,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,14 +39,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.yanzhong.app.data.db.CountdownNodeEntity
 import com.yanzhong.app.data.db.NodeType
 import com.yanzhong.app.ui.guide.GuideAnchor
 import com.yanzhong.app.ui.guide.GuideAnchors
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.BrandGradient
 import com.yanzhong.app.ui.theme.CountdownAlertLevel
 import com.yanzhong.app.ui.theme.CountdownNumberStyle
@@ -59,6 +66,7 @@ import com.yanzhong.app.ui.theme.WarnRedContent
 import com.yanzhong.app.ui.theme.alertLevelOf
 import com.yanzhong.app.util.TimeUtils
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 /** 首页置顶倒计时区:天/时/分/秒逐秒刷新、左右滑切节点、预警配色(PRD 3.1 / 6.4) */
 @Composable
@@ -99,7 +107,12 @@ fun CountdownCard(
     LaunchedEffect(initialIndex, nodes.size) {
         if (!pagerState.isScrollInProgress) {
             val target = initialIndex.coerceIn(0, nodes.lastIndex)
-            if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
+            if (pagerState.currentPage != target) {
+                pagerState.animateScrollToPage(
+                    page = target,
+                    animationSpec = tween(AppMotion.Page, easing = AppMotion.EnterEasing)
+                )
+            }
         }
     }
     LaunchedEffect(pagerState.currentPage) {
@@ -110,12 +123,25 @@ fun CountdownCard(
         Column(Modifier.fillMaxWidth()) {
             HorizontalPager(state = pagerState) { page ->
                 val node = nodes.getOrNull(page) ?: return@HorizontalPager
-                CountdownFace(
-                    node = node,
-                    now = now,
-                    nodeCount = nodes.size,
-                    onManageNodes = onManageNodes
-                )
+                val distance = abs(
+                    (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                ).coerceIn(0f, 1f)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = 1f - distance * 0.12f
+                            scaleX = 1f - distance * 0.025f
+                            scaleY = scaleX
+                        }
+                ) {
+                    CountdownFace(
+                        node = node,
+                        now = now,
+                        nodeCount = nodes.size,
+                        onManageNodes = onManageNodes
+                    )
+                }
             }
             // 分页圆点:≤6 个画点,更多时退化为「3/8」计数。
             // 圆点在卡外(页面底色)上,普通档用 primary、预警档用语义预警色,白点会与浅色背景融为一体。
@@ -127,6 +153,11 @@ fun CountdownCard(
                 CountdownAlertLevel.AMBER -> WarnAmber
                 else -> WarnRed
             }
+            val animatedDotColor by animateColorAsState(
+                targetValue = dotColor,
+                animationSpec = tween(AppMotion.State),
+                label = "countdown-dot-color"
+            )
             Row(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
                 horizontalArrangement = Arrangement.Center,
@@ -134,19 +165,30 @@ fun CountdownCard(
             ) {
                 if (nodes.size <= 6) {
                     repeat(nodes.size) { index ->
+                        val selected = index == pagerState.currentPage
+                        val dotWidth by animateDpAsState(
+                            targetValue = if (selected) 18.dp else 6.dp,
+                            animationSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
+                            label = "countdown-dot-width"
+                        )
+                        val dotAlpha by animateFloatAsState(
+                            targetValue = if (selected) 0.95f else 0.42f,
+                            animationSpec = tween(AppMotion.State),
+                            label = "countdown-dot-alpha"
+                        )
                         Box(
                             Modifier
                                 .padding(horizontal = 3.dp)
-                                .size(if (index == pagerState.currentPage) 7.dp else 5.dp)
-                                .clip(CircleShape)
-                                .background(dotColor.copy(alpha = if (index == pagerState.currentPage) 0.95f else 0.45f))
+                                .size(width = dotWidth, height = 6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(animatedDotColor.copy(alpha = dotAlpha))
                         )
                     }
                 } else {
                     Text(
                         "${pagerState.currentPage + 1}/${nodes.size}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = dotColor.copy(alpha = 0.8f)
+                        color = animatedDotColor.copy(alpha = 0.8f)
                     )
                 }
             }
@@ -177,16 +219,16 @@ private fun CountdownFace(
         CountdownAlertLevel.AMBER -> WarnAmber
         else -> WarnRed
     }
-    val muted = contentColor.copy(alpha = 0.7f)
+    val muted = contentColor.copy(alpha = 0.78f)
 
     // ≤3 天:数字呼吸动效(PRD 6.4)
     val breath = if (level == CountdownAlertLevel.CRITICAL) {
         val transition = rememberInfiniteTransition(label = "breath")
         transition.animateFloat(
             initialValue = 1f,
-            targetValue = 1.06f,
+            targetValue = 1.025f,
             animationSpec = infiniteRepeatable(
-                animation = tween(900, easing = LinearEasing),
+                animation = tween(AppMotion.Ambient, easing = AppMotion.StateEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "breathScale"
@@ -207,7 +249,7 @@ private fun CountdownFace(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = onManageNodes) {
+            TextButton(onClick = onManageNodes, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("管理 · $nodeCount 个", style = MaterialTheme.typography.labelMedium, color = muted)
             }
         }
@@ -224,9 +266,9 @@ private fun CountdownFace(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TimeUnitCell(c.days, "天", digitColor, muted, Modifier.weight(1.1f))
-            TimeUnitCell(c.hours, "时", contentColor, muted, Modifier.weight(1f))
-            TimeUnitCell(c.minutes, "分", contentColor, muted, Modifier.weight(1f))
-            TimeUnitCell(c.seconds, "秒", contentColor, muted, Modifier.weight(1f))
+            TimeUnitCell(c.hours, "时", contentColor, muted, Modifier.weight(1f), minDigits = 2)
+            TimeUnitCell(c.minutes, "分", contentColor, muted, Modifier.weight(1f), minDigits = 2)
+            TimeUnitCell(c.seconds, "秒", contentColor, muted, Modifier.weight(1f), minDigits = 2)
         }
     }
 
@@ -253,14 +295,25 @@ private fun TimeUnitCell(
     unit: String,
     valueColor: Color,
     unitColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    minDigits: Int = 1
 ) {
+    val rawValue = value.toString()
+    val numberStyle = CountdownNumberStyle.copy(
+        fontSize = when {
+            rawValue.length >= 4 -> 28.sp
+            rawValue.length == 3 -> 34.sp
+            else -> CountdownNumberStyle.fontSize
+        }
+    )
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = value.toString(),
-            style = CountdownNumberStyle,
+            text = rawValue.padStart(minDigits, '0'),
+            style = numberStyle,
             color = valueColor,
             maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
             overflow = TextOverflow.Clip
         )
         Text(

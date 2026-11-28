@@ -1,13 +1,21 @@
 package com.yanzhong.app.ui.account
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -17,11 +25,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.yanzhong.app.ui.cloud.CloudDataRules
 import com.yanzhong.app.ui.cloud.CloudDataUiState
 import com.yanzhong.app.ui.theme.AppCard
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.ListRow
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.RowDivider
@@ -70,60 +80,86 @@ fun AccountDataSection(
             onClick = onPickRestore,
             enabled = !state.busy
         )
-        if (state.snapshotAvailable) {
-            RowDivider()
-            ListRow(
-                title = "下载恢复前快照",
-                subtitle = "上次恢复之前自动保存的一份备份",
-                onClick = onDownloadSnapshot,
-                enabled = !state.busy
-            )
+        AnimatedVisibility(
+            visible = state.snapshotAvailable,
+            enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+            exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+        ) {
+            Column {
+                RowDivider()
+                ListRow(
+                    title = "下载恢复前快照",
+                    subtitle = "上次恢复之前自动保存的一份备份",
+                    onClick = onDownloadSnapshot,
+                    enabled = !state.busy
+                )
+            }
         }
     }
 
-    if (state.busy) {
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "正在处理…",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    AnimatedVisibility(
+        visible = state.busy,
+        enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+        exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+    ) {
+        Column {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                    "正在处理…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 
-    state.pending?.let { pending ->
-        Spacer(Modifier.height(10.dp))
-        AppCard {
-            Text("准备恢复 ${state.pendingName}", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                CloudDataRules.summary(pending),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "将覆盖服务端与本机的学习数据和设置；备考档案与 AI 计划不会变。恢复前会自动保存一份快照。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SecondaryButton(
-                    text = "取消",
-                    onClick = {
-                        showConfirm = false
-                        confirmText = ""
-                        onCancelRestore()
-                    },
-                    enabled = !state.busy,
-                    modifier = Modifier.weight(1f)
-                )
-                PrimaryButton(
-                    text = "继续恢复",
-                    onClick = { showConfirm = true },
-                    enabled = !state.busy,
-                    modifier = Modifier.weight(1f)
-                )
+    AnimatedVisibility(
+        visible = state.pending != null,
+        enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+        exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+    ) {
+        state.pending?.let { pending ->
+            Column {
+                Spacer(Modifier.height(10.dp))
+                AppCard {
+                    Text("准备恢复 ${state.pendingName}", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        CloudDataRules.summary(pending),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "将覆盖服务端与本机的学习数据和设置；备考档案与 AI 计划不会变。恢复前会自动保存一份快照。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SecondaryButton(
+                            text = "取消",
+                            onClick = {
+                                showConfirm = false
+                                confirmText = ""
+                                onCancelRestore()
+                            },
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PrimaryButton(
+                            text = "继续恢复",
+                            onClick = { showConfirm = true },
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }

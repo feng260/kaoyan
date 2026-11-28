@@ -1,5 +1,11 @@
 package com.yanzhong.app.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +63,7 @@ import com.yanzhong.app.ui.guide.homeGuide
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.actionCardGradient
 import com.yanzhong.app.ui.theme.CONTENT_MAX_WIDTH
 import com.yanzhong.app.ui.theme.EnglishColor
@@ -199,7 +206,7 @@ fun HomeScreen(
                     .align(Alignment.TopCenter)
                     .fillMaxSize()
                     .widthIn(max = 1320.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Column(
                     Modifier
@@ -216,7 +223,7 @@ fun HomeScreen(
                             top = 12.dp,
                             bottom = padding.calculateBottomPadding() + 24.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         item(key = "page-header") {
                             val dateLabel = remember(state.now) {
@@ -354,7 +361,7 @@ fun HomeScreen(
                                 top = 12.dp,
                                 bottom = padding.calculateBottomPadding() + 24.dp
                             ),
-                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             item(key = "rhythm-strip") {
                                 TodayRhythmCard(
@@ -387,7 +394,7 @@ fun HomeScreen(
             top = 12.dp,
             bottom = padding.calculateBottomPadding() + 72.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
             item(key = "page-header") {
                 val dateLabel = remember(state.now) {
@@ -785,55 +792,63 @@ private fun TodayRhythmCard(
                 modifier = Modifier.size(20.dp)
             )
         }
-        if (expanded) {
-            Spacer(Modifier.height(10.dp))
-            if (slots.isEmpty()) {
-                Text(
-                    "今日暂无排程任务",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                slots.forEachIndexed { idx, row ->
-                    val active = idx == activeIdx
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.small)
-                            .background(
-                                if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                else Color.Transparent
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) +
+                expandVertically(tween(AppMotion.State, easing = AppMotion.EnterEasing)),
+            exit = fadeOut(tween(AppMotion.Tab)) +
+                shrinkVertically(tween(AppMotion.Tab))
+        ) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                if (slots.isEmpty()) {
+                    Text(
+                        "今日暂无排程任务",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    slots.forEachIndexed { idx, row ->
+                        val active = idx == activeIdx
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.small)
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    else Color.Transparent
+                                )
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                row.time,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.widthIn(min = 64.dp)
                             )
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            row.time,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (active) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.widthIn(min = 64.dp)
-                        )
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(rhythmTagColor(row.tag))
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            row.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (active) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (active) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(rhythmTagColor(row.tag))
+                            )
                             Spacer(Modifier.width(8.dp))
-                            StatusPill("现在", PillTone.ACCENT)
+                            Text(
+                                row.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (active) {
+                                Spacer(Modifier.width(8.dp))
+                                StatusPill("现在", PillTone.ACCENT)
+                            }
                         }
                     }
                 }

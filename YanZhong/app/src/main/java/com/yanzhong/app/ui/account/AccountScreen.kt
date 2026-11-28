@@ -3,6 +3,7 @@ package com.yanzhong.app.ui.account
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,6 +60,7 @@ import com.yanzhong.app.ui.theme.SectionHeader
 import com.yanzhong.app.ui.theme.StatusPill
 import com.yanzhong.app.ui.theme.SubPageHeader
 import com.yanzhong.app.ui.theme.TextAction
+import com.yanzhong.app.ui.theme.appScreenBrush
 import com.yanzhong.app.util.TimeUtils
 
 /**
@@ -126,7 +128,10 @@ fun AccountScreen(padding: PaddingValues, navController: NavHostController) {
         }
     }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        Modifier.fillMaxSize().background(appScreenBrush()),
+        contentAlignment = Alignment.TopCenter
+    ) {
         Column(
             Modifier
                 .widthIn(max = CONTENT_MAX_WIDTH)
@@ -177,7 +182,8 @@ fun AccountScreen(padding: PaddingValues, navController: NavHostController) {
                         PrimaryButton(
                             text = "登录",
                             onClick = { vm.login(username, password, rememberMe) },
-                            enabled = !state.busy && username.isNotBlank() && password.length >= 8
+                            enabled = !state.busy && username.isNotBlank() && password.length >= 8,
+                            loading = state.busy
                         )
                         PolicyLinksRow(prefix = "", modifier = Modifier.fillMaxWidth())
                     }

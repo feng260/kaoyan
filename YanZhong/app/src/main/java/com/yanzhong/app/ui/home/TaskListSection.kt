@@ -1,6 +1,12 @@
 package com.yanzhong.app.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +50,7 @@ import com.yanzhong.app.data.db.TaskEntity
 import com.yanzhong.app.data.plan.isServerPlanItem
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.CompletionCircle
 import com.yanzhong.app.ui.theme.EmptyState
 import com.yanzhong.app.ui.theme.ListRow
@@ -77,7 +84,13 @@ fun LazyListScope.taskListSection(
                 title = "今日待办",
                 meta = "${doneTasks.size}/${openTasks.size + doneTasks.size} 已完成"
             )
-            if (openTasks.isEmpty() && doneTasks.isEmpty()) {
+            AnimatedVisibility(
+                visible = openTasks.isEmpty() && doneTasks.isEmpty(),
+                enter = fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) +
+                    expandVertically(tween(AppMotion.State, easing = AppMotion.EnterEasing)),
+                exit = fadeOut(tween(AppMotion.Tab)) +
+                    shrinkVertically(tween(AppMotion.Tab))
+            ) {
                 EmptyState(
                     icon = AppIcons.SubjectDefault,
                     title = "今天还没有任务",
@@ -102,7 +115,11 @@ fun LazyListScope.taskListSection(
             onPostponeRequest = { onPostponeRequest(task) },
             onStartFocus = { onStartFocus(task) },
             onClick = { onTaskClick(task) },
-            modifier = Modifier.animateItem()
+            modifier = Modifier.animateItem(
+                fadeInSpec = tween(AppMotion.State, easing = AppMotion.EnterEasing),
+                placementSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
+                fadeOutSpec = tween(AppMotion.Tab)
+            )
         )
     }
 
@@ -115,7 +132,7 @@ fun LazyListScope.taskListSection(
     // 列表末尾一行批量录入入口
     item(key = "task-list-footer") {
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp),
+            Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center
         ) {
             TextAction(text = "批量录入", icon = AppIcons.Add, onClick = onBatchImport)
@@ -131,7 +148,7 @@ private fun DoneSection(
     onTaskClick: (TaskEntity) -> Unit
 ) {
     var doneExpanded by remember { mutableStateOf(false) }
-    Column(Modifier.animateContentSize()) {
+    Column {
         AppCard(contentPadding = PaddingValues(0.dp)) {
             ListRow(
                 title = "已完成 ${doneTasks.size} 项",
@@ -139,11 +156,19 @@ private fun DoneSection(
                 onClick = { doneExpanded = !doneExpanded }
             )
         }
-        if (doneExpanded) {
-            Spacer(Modifier.height(8.dp))
-            AppCard(contentPadding = PaddingValues(vertical = 4.dp)) {
-                doneTasks.forEach { task ->
-                    DoneTaskRow(task = task, subjects = subjects, onClick = { onTaskClick(task) })
+        AnimatedVisibility(
+            visible = doneExpanded,
+            enter = fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) +
+                expandVertically(tween(AppMotion.State, easing = AppMotion.EnterEasing)),
+            exit = fadeOut(tween(AppMotion.Tab)) +
+                shrinkVertically(tween(AppMotion.Tab))
+        ) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                AppCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                    doneTasks.forEach { task ->
+                        DoneTaskRow(task = task, subjects = subjects, onClick = { onTaskClick(task) })
+                    }
                 }
             }
         }
@@ -217,7 +242,9 @@ private fun TaskRow(
         AppCard(
             onClick = onClick,
             contentPadding = PaddingValues(12.dp),
-            modifier = Modifier.animateContentSize()
+            modifier = Modifier.animateContentSize(
+                animationSpec = tween(AppMotion.State, easing = AppMotion.StateEasing)
+            )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CompletionCircle(

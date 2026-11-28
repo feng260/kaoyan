@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +68,11 @@ class MainActivity : ComponentActivity() {
                 // 三态(读取中/未同意/已同意)而不是 initialValue=false:
                 // 后者会让老用户每次冷启动都先闪一帧同意门,再跳到登录/主界面。
                 val consent by app.consentAccepted.collectAsStateWithLifecycle()
-                Box(Modifier.fillMaxSize()) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground
+                ) {
                     // 启动三道门:①隐私同意 ②登录 ③备考档案。三段都过完才进主界面。
                     // 同意门排在最前:前两道之后的页面一挂载就会发请求(档案读取、同步、更新检查)。
                     when {

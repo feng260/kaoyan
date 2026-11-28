@@ -149,7 +149,7 @@ fun statsGuide(): GuidePageSpec = GuidePageSpec(
         GuideStep(
             GuideAnchors.STATS_KPI,
             "四个关键数",
-            "净专注、番茄数、任务完成率、连续打卡都在这；往下还有科目占比和长期趋势。"
+            "净专注、番茄数、任务完成率、连续打卡都在这；有了专注记录，下面还会长出科目占比和长期趋势。"
         )
     )
 )

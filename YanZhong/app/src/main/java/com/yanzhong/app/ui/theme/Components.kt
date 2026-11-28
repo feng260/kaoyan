@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -110,20 +111,27 @@ fun AppCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = MaterialTheme.shapes.large
-    val color = MaterialTheme.colorScheme.surface
-    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.82f))
     if (onClick != null) {
         Surface(
             onClick = onClick,
             shape = shape,
             color = color,
             border = border,
+            shadowElevation = 2.dp,
             modifier = modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(contentPadding), content = content)
         }
     } else {
-        Surface(shape = shape, color = color, border = border, modifier = modifier.fillMaxWidth()) {
+        Surface(
+            shape = shape,
+            color = color,
+            border = border,
+            shadowElevation = 2.dp,
+            modifier = modifier.fillMaxWidth()
+        ) {
             Column(Modifier.padding(contentPadding), content = content)
         }
     }
@@ -138,12 +146,33 @@ fun GradientCard(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val base = Modifier
-        .fillMaxWidth()
-        .clip(MaterialTheme.shapes.large)
-        .background(Brush.linearGradient(colors))
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-    Column(base.padding(contentPadding), content = content)
+    val shape = MaterialTheme.shapes.large
+    Box(
+        modifier
+            .fillMaxWidth()
+            .shadow(10.dp, shape, clip = false)
+            .clip(shape)
+            .background(Brush.linearGradient(colors))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 42.dp, y = (-58).dp)
+                .size(150.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.055f))
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = (-48).dp, y = 58.dp)
+                .size(120.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.035f))
+        )
+        Column(Modifier.padding(contentPadding), content = content)
+    }
 }
 
 /** 设置类分组：一张卡内多行，行间用 RowDivider */
@@ -326,6 +355,7 @@ fun HeroCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .shadow(10.dp, MaterialTheme.shapes.large, clip = false)
             .clip(MaterialTheme.shapes.large)
             .background(Brush.linearGradient(colors))
             .clickable(onClick = onClick)
@@ -385,6 +415,7 @@ fun StatBanner(
     Box(
         Modifier
             .fillMaxWidth()
+            .shadow(10.dp, MaterialTheme.shapes.large, clip = false)
             .clip(MaterialTheme.shapes.large)
             .background(Brush.linearGradient(colors))
     ) {

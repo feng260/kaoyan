@@ -80,6 +80,8 @@ data class StatsUiState(
     )
 )
 
+internal fun StatsUiState.hasFocusRecords(): Boolean = records.totalSessions > 0
+
 /** 服务端本周执行情况:未登录/失败/成功三态;失败只影响这张卡,本机图表照常 */
 data class ServerExecutionState(
     val loading: Boolean = true,

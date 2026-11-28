@@ -20,14 +20,14 @@ val WarnRedContent = Color(0xFF5A0F0F)
 val NeutralTagColor = Color(0xFF64748B)
 
 // 品牌色:低饱和靛蓝系
-val BrandPrimary = Color(0xFF5865F2)
-val BrandPrimaryDark = Color(0xFFA9B0FF)
-val BrandContainer = Color(0xFFE2E4FF)
-val BrandContainerDark = Color(0xFF40499A)
+val BrandPrimary = Color(0xFF57508E)
+val BrandPrimaryDark = Color(0xFFB9B4D6)
+val BrandContainer = Color(0xFFEAE8F5)
+val BrandContainerDark = Color(0xFF393754)
 
-/** 品牌深靛 → 深紫:白字对比度 8.4:1 / 6.4:1,深浅模式共用 */
-val BrandGradientStart = Color(0xFF4338CA)
-val BrandGradientEnd = Color(0xFF6D28D9)
+/** 品牌深靛 → 雾紫:用于目标、专注与成就等核心视觉 */
+val BrandGradientStart = Color(0xFF323554)
+val BrandGradientEnd = Color(0xFF7269A2)
 val BrandGradient = listOf(BrandGradientStart, BrandGradientEnd)
 
 /** 珊瑚行动渐变:白字 ≥ 4.7:1;深色模式降一档但保持对比度 */
@@ -36,11 +36,11 @@ val CtaEnd = Color(0xFFB3321F)
 val CtaStartDark = Color(0xFFB3321F)
 val CtaEndDark = Color(0xFF8F2717)
 
-// 深色模式底色:低饱和靛蓝,非纯灰(PRD 5.4)
-val DarkBackground = Color(0xFF12142A)
-val DarkSurface = Color(0xFF1A1D38)
-val DarkSurfaceVariant = Color(0xFF232647)
-val DarkOutline = Color(0xFF3B3F66)
+// 深色模式底色:低亮靛紫,非纯黑
+val DarkBackground = Color(0xFF12131F)
+val DarkSurface = Color(0xFF1B1C2C)
+val DarkSurfaceVariant = Color(0xFF252638)
+val DarkOutline = Color(0xFF383A50)
 
 val TomatoOrange = Color(0xFFFF7043)
 val SuccessGreen = Color(0xFF2E9E5B)

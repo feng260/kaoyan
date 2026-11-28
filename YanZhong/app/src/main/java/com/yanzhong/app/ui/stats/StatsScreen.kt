@@ -51,6 +51,7 @@ fun StatsScreen(padding: PaddingValues) {
     val vm: StatsViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
     val server by vm.server.collectAsStateWithLifecycle()
+    val hasFocusRecords = state.hasFocusRecords()
     LaunchedEffect(Unit) { vm.refreshServer() }
     ProvideGuideSpec(statsGuide(), ready = true)
 
@@ -93,70 +94,75 @@ fun StatsScreen(padding: PaddingValues) {
                 ServerExecutionCard(state = server, onRetry = vm::refreshServer)
             }
 
-            item(key = "subject") {
-                AppCard {
-                    Text(
-                        "科目投入 · ${state.range.label}",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    if (state.perSubject.isEmpty()) {
+            if (!hasFocusRecords) {
+                item(key = "focus-empty") {
+                    AppCard {
                         EmptyState(
                             icon = AppIcons.Timer,
-                            title = "这个范围还没有专注记录",
-                            hint = "完成一个番茄后开始统计",
+                            title = "从第一个番茄开始",
+                            hint = "完成后，科目投入、学习节奏和长期趋势会在这里慢慢积累",
                             compact = true
                         )
-                    } else {
-                        SubjectRingChart(perSubject = state.perSubject, subjects = state.subjects)
                     }
                 }
-            }
+            } else {
+                item(key = "subject") {
+                    AppCard {
+                        Text(
+                            "科目投入 · ${state.range.label}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        if (state.perSubject.isEmpty()) {
+                            EmptyState(
+                                icon = AppIcons.Timer,
+                                title = "这个范围还没有科目投入",
+                                hint = "完成番茄时选择科目，即可看到投入分布",
+                                compact = true
+                            )
+                        } else {
+                            SubjectRingChart(perSubject = state.perSubject, subjects = state.subjects)
+                        }
+                    }
+                }
 
-            item(key = "trend-heading") {
-                Column {
+                item(key = "trend-heading") {
                     SectionHeader(
                         title = "长期趋势",
-                        meta = "近 14 天 / 近 30 天 / 近 15 周",
+                        meta = "固定时间窗口",
                         action = {
                             InfoAction(title = "统计口径", message = METHOD_NOTE)
                         }
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "以下窗口固定，不随上方筛选变化",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
-            }
 
-            item(key = "trend") {
-                ChartCard(title = "净专注趋势 · 近 14 天") {
-                    TrendLineChart(trend = state.trend)
+                item(key = "trend") {
+                    ChartCard(title = "净专注趋势 · 近 14 天") {
+                        TrendLineChart(trend = state.trend)
+                    }
                 }
-            }
 
-            item(key = "hourly") {
-                ChartCard(title = "24 小时时段专注分布 · 近 30 天") {
-                    HourlyBarChart(hourly = state.hourly)
+                item(key = "hourly") {
+                    ChartCard(title = "24 小时时段专注分布 · 近 30 天") {
+                        HourlyBarChart(hourly = state.hourly)
+                    }
                 }
-            }
 
-            item(key = "weekday-chart") {
-                ChartCard(title = "一周节奏 · 周几分布") {
-                    WeekdayBarChart(stats = state.weekday)
+                item(key = "weekday-chart") {
+                    ChartCard(title = "一周节奏 · 周几分布") {
+                        WeekdayBarChart(stats = state.weekday)
+                    }
                 }
-            }
 
-            item(key = "heatmap") {
-                ChartCard(title = "打卡热力图 · 近 15 周") {
-                    HeatmapChart(days = state.heatmap)
+                item(key = "heatmap") {
+                    ChartCard(title = "打卡热力图 · 近 15 周") {
+                        HeatmapChart(days = state.heatmap)
+                    }
                 }
-            }
 
-            item(key = "records") {
-                RecordsCard(state.records)
+                item(key = "records") {
+                    RecordsCard(state.records)
+                }
             }
         }
     }

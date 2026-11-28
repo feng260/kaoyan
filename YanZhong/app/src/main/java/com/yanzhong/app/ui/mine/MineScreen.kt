@@ -1,6 +1,8 @@
 package com.yanzhong.app.ui.mine
 
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,16 +70,14 @@ import com.yanzhong.app.ui.nav.navigateTab
 import com.yanzhong.app.ui.profile.UserAvatar
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.BrandGradient
 import com.yanzhong.app.ui.theme.CONTENT_MAX_WIDTH
 import com.yanzhong.app.ui.theme.EmptyState
 import com.yanzhong.app.ui.theme.EnglishColor
 import com.yanzhong.app.ui.theme.GradientCard
-import com.yanzhong.app.ui.theme.GradientTag
 import com.yanzhong.app.ui.theme.ListRow
 import com.yanzhong.app.ui.theme.MathColor
-import com.yanzhong.app.ui.theme.MetricTone
-import com.yanzhong.app.ui.theme.MetricTile
 import com.yanzhong.app.ui.theme.PoliticsColor
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.RowDivider
@@ -88,11 +88,14 @@ import com.yanzhong.app.ui.theme.SegmentedChips
 import com.yanzhong.app.ui.theme.SubjectCsColor
 import com.yanzhong.app.ui.theme.SwitchRow
 import com.yanzhong.app.ui.theme.TextAction
+import com.yanzhong.app.ui.theme.appScreenBrush
 import com.yanzhong.app.util.TimeUtils
 import kotlinx.coroutines.launch
 
+internal fun shouldShowLearningProfile(profile: LearningProfile): Boolean = profile.totalFocusMin > 0
+
 /**
- * 我的页:渐变头部卡(身份 / 科目 / 四项指标)+ 分组设置列表。
+ * 我的页:精简渐变头部 + 按用途分组的账号、设置与档案入口。
  * 行与卡片全部来自共享组件,页面不再自带配色、私有卡片与分隔线。
  */
 @Composable
@@ -119,11 +122,6 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
     /** 删除科目二次确认(连带删除科目下任务与记录,防误触) */
     var deleteSubjectCandidate by remember { mutableStateOf<SubjectEntity?>(null) }
 
-    val accountTitle = when (val account = state.account) {
-        is AccountState.LoggedIn -> account.username.ifBlank { "已登录" }
-        AccountState.LoggedOut -> "未登录"
-        AccountState.Loading -> "账号"
-    }
     val accountSubtitle = when (state.account) {
         is AccountState.LoggedIn -> "计划与进度已存服务端 · 多设备共用"
         AccountState.LoggedOut -> "登录后数据自动保存到服务端"
@@ -142,7 +140,7 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(appScreenBrush()),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -177,7 +175,7 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                     GuideAnchor(GuideAnchors.MINE_ACCOUNT_GROUP) {
                         RowGroup {
                             ListRow(
-                                title = accountTitle,
+                                title = "账号与同步",
                                 subtitle = accountSubtitle,
                                 icon = AppIcons.CloudUpload,
                                 onClick = {
@@ -207,13 +205,15 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                 }
             }
 
-            item(key = "learning-profile") {
-                AppCard { LearningProfileCard(state.learningProfile) }
+            if (shouldShowLearningProfile(state.learningProfile)) {
+                item(key = "learning-profile") {
+                    AppCard { LearningProfileCard(state.learningProfile) }
+                }
             }
 
-            item(key = "prefs") {
+            item(key = "appearance") {
                 Column {
-                    SectionHeader("偏好设置")
+                    SectionHeader("外观与番茄")
                     Spacer(Modifier.height(8.dp))
                     RowGroup {
                         Column(
@@ -264,7 +264,15 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                                 )
                             }
                         )
-                        RowDivider()
+                    }
+                }
+            }
+
+            item(key = "focus-prefs") {
+                Column {
+                    SectionHeader("专注设置")
+                    Spacer(Modifier.height(8.dp))
+                    RowGroup {
                         ListRow(
                             title = "学霸模式",
                             subtitle = superModeSubtitle,
@@ -311,7 +319,15 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                             vm::setSound,
                             dimmed = state.settings.silentMode
                         )
-                        RowDivider()
+                    }
+                }
+            }
+
+            item(key = "goals") {
+                Column {
+                    SectionHeader("学习目标")
+                    Spacer(Modifier.height(8.dp))
+                    RowGroup {
                         ListRow(
                             title = "每周目标净学习",
                             subtitle = "今日页与统计页的达标线",
@@ -550,10 +566,9 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
 
 // ---------- 头部卡 ----------
 
-/** 渐变头部卡:身份 + 科目标签 + 四项指标,整卡点击进入账号页 */
+/** 渐变头部卡：身份与登录状态，整卡点击进入账号页 */
 @Composable
 private fun HeaderCard(state: MineUiState, onOpenAccount: () -> Unit) {
-    val profile = state.learningProfile
     val username = when (val account = state.account) {
         is AccountState.LoggedIn -> account.username.ifBlank { "已登录" }
         AccountState.LoggedOut -> "本机学习档案"
@@ -594,63 +609,11 @@ private fun HeaderCard(state: MineUiState, onOpenAccount: () -> Unit) {
                     color = Color.White.copy(alpha = 0.8f)
                 )
             }
-        }
-
-        if (state.subjects.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                state.subjects.take(4).forEach { subject ->
-                    GradientTag(subject.name)
-                }
-                if (state.subjects.size > 4) {
-                    GradientTag("等 ${state.subjects.size} 科")
-                }
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricTile(
-                TimeUtils.formatHours(profile.totalFocusMin),
-                "累计专注",
-                Modifier.weight(1f),
-                compact = true,
-                tone = MetricTone.ON_GRADIENT
-            )
-            MetricTile(
-                "${profile.activeDays}",
-                "活跃天数",
-                Modifier.weight(1f),
-                unit = "天",
-                compact = true,
-                tone = MetricTone.ON_GRADIENT
-            )
-            MetricTile(
-                "${profile.streakDays}",
-                "连续打卡",
-                Modifier.weight(1f),
-                unit = "天",
-                compact = true,
-                tone = MetricTone.ON_GRADIENT
-            )
-            MetricTile(
-                profile.peakHour?.let { "%02d:00".format(it) } ?: "--",
-                "峰值时段",
-                Modifier.weight(1f),
-                compact = true,
-                tone = MetricTone.ON_GRADIENT
-            )
-        }
-
-        // 全 0 空态引导:四格都是 0 时看起来像"什么都没发生"
-        if (profile.totalFocusMin == 0) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                "完成第一个番茄后，这里会亮起来",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.7f),
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center
+            Icon(
+                AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -737,8 +700,13 @@ private fun LearningProfileCard(profile: LearningProfile) {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(Modifier.height(64.dp), contentAlignment = Alignment.BottomCenter) {
-                            val barHeight = if (day.totalFocusMin <= 0) 4.dp
+                            val targetHeight = if (day.totalFocusMin <= 0) 4.dp
                             else (6f + 46f * day.totalFocusMin / maxMin).dp
+                            val barHeight by animateDpAsState(
+                                targetValue = targetHeight,
+                                animationSpec = tween(AppMotion.Progress, easing = AppMotion.StateEasing),
+                                label = "weekly-bar"
+                            )
                             Box(
                                 Modifier
                                     .fillMaxWidth()

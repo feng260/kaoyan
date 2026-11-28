@@ -1,5 +1,13 @@
 package com.yanzhong.app.ui.account
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.yanzhong.app.ui.cloud.CloudFormat
 import com.yanzhong.app.ui.theme.AppCard
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.PillTone
 import com.yanzhong.app.ui.theme.SecondaryButton
 import com.yanzhong.app.ui.theme.StatusPill
@@ -51,34 +60,43 @@ fun SyncStatusCard(
         lastSyncAt <= 0 -> "尚未同步 · 连上服务器后会自动同步"
         else -> "已同步 · ${CloudFormat.syncMoment(lastSyncAt, now)}"
     }
-    val statusColor = if (error != null) MaterialTheme.colorScheme.error
-    else MaterialTheme.colorScheme.onSurfaceVariant
     AppCard(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("同步状态", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
-                if (syncing) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
+                AnimatedContent(
+                    targetState = Triple(statusText, syncing, error != null),
+                    transitionSpec = {
+                        fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) togetherWith
+                            fadeOut(tween(AppMotion.Tab))
+                    },
+                    label = "sync-status"
+                ) { (text, showProgress, hasError) ->
+                    val contentColor = if (hasError) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    if (showProgress) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text(
+                                text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = contentColor
+                            )
+                        }
+                    } else {
                         Text(
-                            statusText,
+                            text,
                             style = MaterialTheme.typography.bodySmall,
-                            color = statusColor
+                            color = contentColor
                         )
                     }
-                } else {
-                    Text(
-                        statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = statusColor
-                    )
                 }
             }
             StatusPill(
@@ -96,13 +114,19 @@ fun SyncStatusCard(
                 }
             )
         }
-        if (error != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        AnimatedVisibility(
+            visible = error != null,
+            enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+            exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+        ) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    error.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         Spacer(Modifier.height(10.dp))
         SecondaryButton(

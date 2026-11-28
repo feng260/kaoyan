@@ -2,6 +2,13 @@ package com.yanzhong.app.ui.profile
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -34,7 +41,10 @@ fun EditProfileScreen(padding: PaddingValues, navController: NavHostController) 
     }
     LaunchedEffect(state.saved) { if (state.saved) navController.popBackStack() }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        Modifier.fillMaxSize().background(appScreenBrush()),
+        contentAlignment = Alignment.TopCenter
+    ) {
         Column(
             Modifier
                 .widthIn(max = CONTENT_MAX_WIDTH)
@@ -56,6 +66,13 @@ fun EditProfileScreen(padding: PaddingValues, navController: NavHostController) 
             ) {
                 UserAvatar(state.selectedPreset, state.customAvatar, 96.dp)
                 TextAction(text = "更换头像", onClick = { showAvatarPicker = true })
+                AnimatedVisibility(
+                    visible = state.loading,
+                    enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                    exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                ) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
 
                 OutlinedTextField(
                     value = state.nickname, onValueChange = vm::setNickname,
@@ -100,8 +117,17 @@ fun EditProfileScreen(padding: PaddingValues, navController: NavHostController) 
                     }
                 }
 
-                if (state.error.isNotBlank()) {
-                    Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+                AnimatedVisibility(
+                    visible = state.error.isNotBlank(),
+                    enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                    exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                ) {
+                    Text(
+                        state.error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 PrimaryButton(text = "保存", onClick = vm::save, loading = state.saving, enabled = !state.loading, modifier = Modifier.fillMaxWidth())
             }

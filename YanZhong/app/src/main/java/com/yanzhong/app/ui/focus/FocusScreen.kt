@@ -6,9 +6,22 @@ import android.net.Uri
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,6 +92,7 @@ import com.yanzhong.app.ui.guide.ProvideGuideSpec
 import com.yanzhong.app.ui.guide.focusGuide
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.AppSheet
 import com.yanzhong.app.ui.theme.CONTENT_MAX_WIDTH
 import com.yanzhong.app.ui.theme.CountdownNumberStyle
@@ -140,7 +155,7 @@ fun FocusScreen(padding: PaddingValues) {
     }
     val animatedPhaseColor by animateColorAsState(
         targetValue = phaseColor,
-        animationSpec = tween(600),
+        animationSpec = tween(AppMotion.Page),
         label = "focusPhaseBg"
     )
 
@@ -160,11 +175,22 @@ fun FocusScreen(padding: PaddingValues) {
             .padding(bottom = padding.calculateBottomPadding()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (timer.phase == Phase.IDLE) {
-            val peers by vm.peers.collectAsStateWithLifecycle()
-            IdleContent(vm, state, peers.filter { it.isFocusing && !it.following })
-        } else {
-            RunningContent(vm, state)
+        AnimatedContent(
+            targetState = timer.phase == Phase.IDLE,
+            transitionSpec = {
+                fadeIn(tween(AppMotion.Page, easing = AppMotion.EnterEasing)) togetherWith
+                    fadeOut(tween(AppMotion.Tab))
+            },
+            contentAlignment = Alignment.TopCenter,
+            label = "focusContent",
+            modifier = Modifier.fillMaxSize()
+        ) { idle ->
+            if (idle) {
+                val peers by vm.peers.collectAsStateWithLifecycle()
+                IdleContent(vm, state, peers.filter { it.isFocusing && !it.following })
+            } else {
+                RunningContent(vm, state)
+            }
         }
     }
 }
@@ -199,7 +225,17 @@ private fun IdleContent(vm: FocusViewModel, state: FocusUiState, activePeers: Li
         TimerMode.STOPWATCH -> "开始正计时"
         TimerMode.COUNTDOWN -> "开始倒计时 · $countdownMin 分钟"
     }
-    val ringTrack = MaterialTheme.colorScheme.surfaceVariant
+    val colorScheme = MaterialTheme.colorScheme
+    val ringTrack = colorScheme.surfaceVariant
+    val ringPrimary = colorScheme.primary
+    val ringSecondary = colorScheme.tertiary
+    val ringSurface = colorScheme.surface
+    val ringContainer = colorScheme.primaryContainer
+    val settingsChevronRotation by animateFloatAsState(
+        targetValue = if (settingsExpanded) 180f else 0f,
+        animationSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
+        label = "settingsChevron"
+    )
 
     // 模式 → 开始的唯一映射:主按钮(task = null)与任务行(带任务)共用,防止两处 when 各自漂移
     val startByMode: (TaskEntity?) -> Unit = start@{ task ->
@@ -254,27 +290,102 @@ private fun IdleContent(vm: FocusViewModel, state: FocusUiState, activePeers: Li
 
             Spacer(Modifier.height(24.dp))
 
-            // 中央圆环:模式 → 时长 → 当前任务
+            // 中央圆环:静态渐变弧仅作待机视觉,不冒充真实进度
             Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {
                     val stroke = 12.dp.toPx()
+                    val ringRadius = size.minDimension / 2f - 18.dp.toPx()
+                    val inset = size.minDimension / 2f - ringRadius
+                    val arcSize = androidx.compose.ui.geometry.Size(ringRadius * 2, ringRadius * 2)
+                    val glowPad = 2.dp.toPx()
+
                     drawCircle(
-                        color = ringTrack,
-                        radius = size.minDimension / 2f - stroke / 2f,
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to ringPrimary.copy(alpha = 0.025f),
+                                0.7f to ringPrimary.copy(alpha = 0.09f),
+                                1f to Color.Transparent
+                            ),
+                            radius = size.minDimension / 2f
+                        ),
+                        radius = size.minDimension / 2f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to ringSurface.copy(alpha = 0.96f),
+                                0.72f to ringSurface.copy(alpha = 0.84f),
+                                1f to ringContainer.copy(alpha = 0.34f)
+                            ),
+                            radius = ringRadius - stroke
+                        ),
+                        radius = ringRadius - stroke
+                    )
+                    drawCircle(
+                        color = ringTrack.copy(alpha = 0.78f),
+                        radius = ringRadius,
                         style = Stroke(stroke)
+                    )
+
+                    val progressBrush = Brush.sweepGradient(
+                        listOf(ringPrimary, ringSecondary, ringPrimary)
+                    )
+                    drawArc(
+                        brush = progressBrush,
+                        startAngle = -90f,
+                        sweepAngle = 300f,
+                        useCenter = false,
+                        topLeft = Offset(inset - glowPad, inset - glowPad),
+                        size = androidx.compose.ui.geometry.Size(
+                            arcSize.width + glowPad * 2,
+                            arcSize.height + glowPad * 2
+                        ),
+                        alpha = 0.16f,
+                        style = Stroke(stroke + glowPad * 2, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        brush = progressBrush,
+                        startAngle = -90f,
+                        sweepAngle = 300f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Round)
                     )
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.widthIn(max = 200.dp)
                 ) {
-                    Text(
-                        modeLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    AnimatedContent(
+                        targetState = modeLabel,
+                        transitionSpec = {
+                            (fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) +
+                                slideInVertically(tween(AppMotion.State, easing = AppMotion.EnterEasing)) { it / 12 }) togetherWith
+                                (fadeOut(tween(AppMotion.Tab)) +
+                                    slideOutVertically(tween(AppMotion.Tab)) { -it / 12 })
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "idleModeLabel"
+                    ) { label ->
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
-                    Text(ringTime, style = CountdownNumberStyle)
+                    AnimatedContent(
+                        targetState = ringTime,
+                        transitionSpec = {
+                            fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) togetherWith
+                                fadeOut(tween(AppMotion.Tab))
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "idleRingTime"
+                    ) { time ->
+                        Text(time, style = CountdownNumberStyle, textAlign = TextAlign.Center)
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "自由专注",
@@ -416,27 +527,41 @@ private fun IdleContent(vm: FocusViewModel, state: FocusUiState, activePeers: Li
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
-                        if (settingsExpanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                        AppIcons.ChevronDown,
                         contentDescription = if (settingsExpanded) "收起" else "展开",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(settingsChevronRotation)
                     )
                 }
-                if (settingsExpanded) {
-                    RowDivider(startIndent = 16.dp)
-                    SwitchRow(
-                        title = "自动串联",
-                        checked = state.settings.autoChain,
-                        onCheckedChange = vm::toggleAutoChain,
-                        subtitle = "休息结束自动开始下一个"
-                    )
-                    RowDivider(startIndent = 16.dp)
-                    SwitchRow(
-                        title = "连续专注",
-                        checked = state.settings.continuousFocus,
-                        onCheckedChange = vm::toggleContinuous,
-                        subtitle = "跳过休息，一路专注下去"
-                    )
+                AnimatedVisibility(
+                    visible = settingsExpanded,
+                    enter = expandVertically(
+                        animationSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
+                        expandFrom = Alignment.Top
+                    ) + fadeIn(tween(AppMotion.State)),
+                    exit = shrinkVertically(
+                        animationSpec = tween(AppMotion.Tab),
+                        shrinkTowards = Alignment.Top
+                    ) + fadeOut(tween(AppMotion.Tab))
+                ) {
+                    Column {
+                        RowDivider(startIndent = 16.dp)
+                        SwitchRow(
+                            title = "自动串联",
+                            checked = state.settings.autoChain,
+                            onCheckedChange = vm::toggleAutoChain,
+                            subtitle = "休息结束自动开始下一个"
+                        )
+                        RowDivider(startIndent = 16.dp)
+                        SwitchRow(
+                            title = "连续专注",
+                            checked = state.settings.continuousFocus,
+                            onCheckedChange = vm::toggleContinuous,
+                            subtitle = "跳过休息，一路专注下去"
+                        )
+                    }
                 }
             }
             // 底部导航的中央 FAB 会向上探出,预留它的高度避免最后一行被压住
@@ -583,6 +708,7 @@ private fun RunningContent(vm: FocusViewModel, state: FocusUiState) {
         isBreak -> SuccessGreen
         else -> Color(timer.subjectColorArgb)
     }
+    val ambientColor = MaterialTheme.colorScheme.primary
     // 任务番茄未做完 → 休息结束自动续做(长任务跨多个番茄连续推进)
     val taskEstimate = timer.taskPomodoroEstimate
     val taskDoneTotal = timer.taskPomodoroDoneAtStart + timer.completedInCycle
@@ -594,7 +720,7 @@ private fun RunningContent(vm: FocusViewModel, state: FocusUiState) {
     else timer.remainingMs.toFloat() / timer.durationMs
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
-        animationSpec = tween(500),
+        animationSpec = tween(AppMotion.Progress),
         label = "ringProgress"
     )
     val phaseLabel = when (timer.phase) {
@@ -614,6 +740,19 @@ private fun RunningContent(vm: FocusViewModel, state: FocusUiState) {
             "本任务第 ${state.taskPomodoroToday + 1} 个番茄"
         else -> null
     }
+    // 状态值只在 Canvas 绘制时读取,呼吸动画不会驱动整页重组
+    val breathState = if (timer.phase == Phase.FOCUSING || isBreak) {
+        val transition = rememberInfiniteTransition(label = "focusRingBreath")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(AppMotion.Ambient, easing = AppMotion.StateEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "focusRingBreathValue"
+        )
+    } else null
 
     Column(
         Modifier
@@ -639,10 +778,31 @@ private fun RunningContent(vm: FocusViewModel, state: FocusUiState) {
         // 环形进度 + 阶段胶囊 + 中央时间 + 任务名
         Box(Modifier.size(280.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
+                val breath = breathState?.value ?: 0f
                 val stroke = 14.dp.toPx()
-                val inset = stroke / 2 + 2.dp.toPx()
+                val inset = stroke / 2 + 8.dp.toPx()
                 val arcSize = size.width - inset * 2
-                // 进度弧外圈辉光:更宽的低透明度弧,营造发光质感
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.52f to Color.Transparent,
+                            0.74f to ambientColor.copy(alpha = 0.025f),
+                            0.9f to ambientColor.copy(alpha = 0.1f),
+                            1f to Color.Transparent
+                        ),
+                        radius = size.minDimension / 2f
+                    ),
+                    radius = size.minDimension / 2f,
+                    alpha = 0.78f + breath * 0.22f
+                )
+                drawCircle(
+                    color = ambientColor.copy(alpha = 0.055f + breath * 0.045f),
+                    radius = size.minDimension / 2f - 5.dp.toPx() + breath * 1.5.dp.toPx(),
+                    style = Stroke(1.5.dp.toPx())
+                )
+
+                // 真实进度弧保持不变,额外辉光仅作视觉增强
                 val glowPad = 3.dp.toPx()
                 drawArc(
                     color = ringColor.copy(alpha = 0.18f),

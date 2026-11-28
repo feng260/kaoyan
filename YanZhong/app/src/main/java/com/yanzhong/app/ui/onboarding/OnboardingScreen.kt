@@ -2,6 +2,14 @@ package com.yanzhong.app.ui.onboarding
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -63,6 +72,7 @@ import com.yanzhong.app.data.remote.TARGET_TYPES
 import com.yanzhong.app.ui.legal.PolicyLinksRow
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.ListRow
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.ProgressLine
@@ -73,6 +83,7 @@ import com.yanzhong.app.ui.theme.SubPageHeader
 import com.yanzhong.app.ui.theme.SuccessGreen
 import com.yanzhong.app.ui.theme.TextAction
 import com.yanzhong.app.ui.theme.ToggleChip
+import com.yanzhong.app.ui.theme.appScreenBrush
 import com.yanzhong.app.ui.theme.successContentColor
 import java.time.Instant
 import java.time.LocalDate
@@ -101,8 +112,9 @@ fun OnboardingScreen(vm: OnboardingViewModel, modifier: Modifier = Modifier) {
     // 根容器必须是 Surface:裸 Column 不会提供 LocalContentColor,
     // 深色主题下页头标题和返回箭头会落回默认黑色,直接隐进背景里。
     Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        modifier = modifier.fillMaxSize().background(appScreenBrush()),
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier
@@ -150,11 +162,21 @@ fun OnboardingScreen(vm: OnboardingViewModel, modifier: Modifier = Modifier) {
                 )
                 Spacer(Modifier.height(12.dp))
                 AppCard {
-                    when (state.step) {
-                        0 -> StepTarget(state, vm)
-                        1 -> StepSubjects(state, vm)
-                        2 -> StepRhythm(state, vm)
-                        else -> StepFacts(state, vm)
+                    AnimatedContent(
+                        targetState = state.step,
+                        modifier = Modifier.fillMaxWidth(),
+                        transitionSpec = {
+                            fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) togetherWith
+                                fadeOut(tween(AppMotion.Tab))
+                        },
+                        label = "onboarding-step"
+                    ) { step ->
+                        when (step) {
+                            0 -> StepTarget(state, vm)
+                            1 -> StepSubjects(state, vm)
+                            2 -> StepRhythm(state, vm)
+                            else -> StepFacts(state, vm)
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -196,9 +218,15 @@ private fun BottomActionBar(state: OnboardingUiState, vm: OnboardingViewModel) {
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 // 校验/保存的反馈贴着按钮:内容再长也不滚走,按下「下一步」当场看得见
-                if (state.message.isNotEmpty()) {
-                    OnboardingMessage(state.message, state.messageIsError)
-                    Spacer(Modifier.height(8.dp))
+                AnimatedVisibility(
+                    visible = state.message.isNotEmpty(),
+                    enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                    exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                ) {
+                    Column {
+                        OnboardingMessage(state.message, state.messageIsError)
+                        Spacer(Modifier.height(8.dp))
+                    }
                 }
                 PrimaryButton(
                     // 末步只存档案:一份几百天的计划要先和 AI 聊清楚才排得出来,问卷这一屏不越权替 AI 落笔
@@ -599,29 +627,44 @@ internal fun StepFacts(state: OnboardingUiState, vm: OnboardingViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.parseTimetable(uri)
     }
-    if (state.timetableBusy) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "正在认这张课表…",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant
+    AnimatedContent(
+        targetState = state.timetableBusy,
+        modifier = Modifier.fillMaxWidth(),
+        transitionSpec = {
+            fadeIn(tween(AppMotion.State)) togetherWith fadeOut(tween(AppMotion.Tab))
+        },
+        label = "timetable-loading"
+    ) { busy ->
+        if (busy) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "正在认这张课表…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        } else {
+            SecondaryButton(
+                text = "从相册选一张课表截图",
+                onClick = { picker.launch("image/*") }
             )
         }
-    } else {
-        SecondaryButton(
-            text = "从相册选一张课表截图",
-            onClick = { picker.launch("image/*") }
-        )
     }
-    if (state.timetableNotice.isNotEmpty()) {
-        Spacer(Modifier.height(10.dp))
-        OnboardingMessage(state.timetableNotice, state.timetableNoticeIsError)
+    AnimatedVisibility(
+        visible = state.timetableNotice.isNotEmpty(),
+        enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+        exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+    ) {
+        Column {
+            Spacer(Modifier.height(10.dp))
+            OnboardingMessage(state.timetableNotice, state.timetableNoticeIsError)
+        }
     }
 
     Spacer(Modifier.height(16.dp))
@@ -802,13 +845,19 @@ private fun WindowEditorDialog(weekday: Int, onDismiss: () -> Unit, onAdd: (Stri
                     )
                 }
                 val currentError = error
-                if (currentError != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        currentError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                AnimatedVisibility(
+                    visible = currentError != null,
+                    enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                    exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                ) {
+                    Column {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            currentError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         },
@@ -973,7 +1022,7 @@ fun OnboardingFallbackScreen(vm: OnboardingViewModel, modifier: Modifier = Modif
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(appScreenBrush())
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()

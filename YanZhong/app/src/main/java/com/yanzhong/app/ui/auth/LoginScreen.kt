@@ -1,5 +1,11 @@
 package com.yanzhong.app.ui.auth
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.BrandGradient
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.SegmentedChips
@@ -70,6 +77,17 @@ fun LoginScreen() {
             .background(Brush.verticalGradient(BrandGradient))
             .imePadding()
     ) {
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.1f),
+                        Color.Transparent,
+                        Color.Black.copy(alpha = 0.12f)
+                    )
+                )
+            )
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -135,76 +153,95 @@ fun LoginScreen() {
                     )
 
                     // 找回入口贴在密码框正下方、表单之内;注册模式没有可找回的密码,故只出现在登录侧
-                    if (!state.registerMode) {
-                        TextButton(
-                            onClick = { vm.openForgot() },
-                            modifier = Modifier.align(Alignment.End)
-                        ) { Text("忘记密码？") }
-                    }
-
-                    if (state.registerMode) {
-                        Spacer(Modifier.height(12.dp))
-                        AuthTextField(
-                            value = state.confirm,
-                            onValueChange = { value -> vm.update { it.copy(confirm = value) } },
-                            label = "确认密码",
-                            placeholder = "再次输入密码",
-                            icon = AppIcons.ShieldCheck,
-                            password = true,
-                            imeAction = ImeAction.Next
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        AuthTextField(
-                            value = state.email,
-                            onValueChange = { value -> vm.update { it.copy(email = value) } },
-                            label = "邮箱",
-                            placeholder = "用于接收验证码与找回密码",
-                            icon = AppIcons.TabMine,
-                            keyboardType = KeyboardType.Email,
-                            imeAction = ImeAction.Next
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                AuthTextField(
-                                    value = state.emailCode,
-                                    onValueChange = { value -> vm.update { it.copy(emailCode = value) } },
-                                    label = "邮箱验证码",
-                                    placeholder = "6 位数字",
-                                    icon = AppIcons.ShieldCheck,
-                                    keyboardType = KeyboardType.Number,
-                                    imeAction = ImeAction.Next
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
+                    AnimatedVisibility(
+                        visible = !state.registerMode,
+                        enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                        exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
                             TextButton(
-                                onClick = vm::requestRegisterCode,
-                                enabled = !state.codeBusy && state.codeCountdown == 0
-                            ) {
-                                Text(
-                                    when {
-                                        state.codeBusy -> "发送中…"
-                                        state.codeCountdown > 0 -> "${state.codeCountdown}s"
-                                        else -> "获取验证码"
-                                    }
-                                )
-                            }
+                                onClick = { vm.openForgot() },
+                                modifier = Modifier.align(Alignment.End)
+                            ) { Text("忘记密码？") }
                         }
-                        Spacer(Modifier.height(12.dp))
-                        AuthTextField(
-                            value = state.inviteCode,
-                            onValueChange = { value -> vm.update { it.copy(inviteCode = value) } },
-                            label = "邀请码",
-                            placeholder = "向管理员获取",
-                            icon = AppIcons.Key,
-                            imeAction = ImeAction.Done,
-                            onDone = vm::submit
-                        )
                     }
 
-                    if (state.message.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        StatusMessage(state.message, state.messageIsError)
+                    AnimatedVisibility(
+                        visible = state.registerMode,
+                        enter = fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) +
+                            expandVertically(tween(AppMotion.State, easing = AppMotion.StateEasing)),
+                        exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(12.dp))
+                            AuthTextField(
+                                value = state.confirm,
+                                onValueChange = { value -> vm.update { it.copy(confirm = value) } },
+                                label = "确认密码",
+                                placeholder = "再次输入密码",
+                                icon = AppIcons.ShieldCheck,
+                                password = true,
+                                imeAction = ImeAction.Next
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            AuthTextField(
+                                value = state.email,
+                                onValueChange = { value -> vm.update { it.copy(email = value) } },
+                                label = "邮箱",
+                                placeholder = "用于接收验证码与找回密码",
+                                icon = AppIcons.TabMine,
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    AuthTextField(
+                                        value = state.emailCode,
+                                        onValueChange = { value -> vm.update { it.copy(emailCode = value) } },
+                                        label = "邮箱验证码",
+                                        placeholder = "6 位数字",
+                                        icon = AppIcons.ShieldCheck,
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = ImeAction.Next
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                TextButton(
+                                    onClick = vm::requestRegisterCode,
+                                    enabled = !state.codeBusy && state.codeCountdown == 0
+                                ) {
+                                    Text(
+                                        when {
+                                            state.codeBusy -> "发送中…"
+                                            state.codeCountdown > 0 -> "${state.codeCountdown}s"
+                                            else -> "获取验证码"
+                                        }
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            AuthTextField(
+                                value = state.inviteCode,
+                                onValueChange = { value -> vm.update { it.copy(inviteCode = value) } },
+                                label = "邀请码",
+                                placeholder = "向管理员获取",
+                                icon = AppIcons.Key,
+                                imeAction = ImeAction.Done,
+                                onDone = vm::submit
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = state.message.isNotEmpty(),
+                        enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                        exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(12.dp))
+                            StatusMessage(state.message, state.messageIsError)
+                        }
                     }
 
                     Spacer(Modifier.height(20.dp))
@@ -359,9 +396,15 @@ fun LoginScreen() {
                                 visualTransformation = PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            if (state.forgotMessage.isNotBlank()) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(state.forgotMessage, style = MaterialTheme.typography.bodySmall)
+                            AnimatedVisibility(
+                                visible = state.forgotMessage.isNotBlank(),
+                                enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                                exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                            ) {
+                                Column {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(state.forgotMessage, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }

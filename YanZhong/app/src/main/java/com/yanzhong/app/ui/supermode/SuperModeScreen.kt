@@ -2,6 +2,14 @@ package com.yanzhong.app.ui.supermode
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +63,7 @@ import com.yanzhong.app.service.StrictGuardPolicy
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.CONTENT_MAX_WIDTH
 import com.yanzhong.app.ui.theme.ListRow
 import com.yanzhong.app.ui.theme.PillTone
@@ -66,6 +75,7 @@ import com.yanzhong.app.ui.theme.SectionHeader
 import com.yanzhong.app.ui.theme.StatusPill
 import com.yanzhong.app.ui.theme.SubPageHeader
 import com.yanzhong.app.ui.theme.TextAction
+import com.yanzhong.app.ui.theme.appScreenBrush
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -137,7 +147,10 @@ fun SuperModeScreen(padding: PaddingValues, navController: androidx.navigation.N
     }
 
     // 平板:限宽 720dp 居中
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        Modifier.fillMaxSize().background(appScreenBrush()),
+        contentAlignment = Alignment.TopCenter
+    ) {
         Column(
             Modifier
                 .widthIn(max = CONTENT_MAX_WIDTH)
@@ -161,31 +174,37 @@ fun SuperModeScreen(padding: PaddingValues, navController: androidx.navigation.N
                     onChange = { vm.setOn(it) }
                 )
 
-                if (state.settings.superModeOn) {
-                    StrictLevelSection(
-                        strict = state.settings.superModeStrict,
-                        onSelect = { strict ->
-                            if (StrictGuardPolicy.needsOverlayPrompt(strict, state.overlayAccess)) {
-                                showStrictOverlayRequired = true
-                            } else {
-                                vm.setStrict(strict)
+                AnimatedVisibility(
+                    visible = state.settings.superModeOn,
+                    enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                    exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                ) {
+                    Column {
+                        StrictLevelSection(
+                            strict = state.settings.superModeStrict,
+                            onSelect = { strict ->
+                                if (StrictGuardPolicy.needsOverlayPrompt(strict, state.overlayAccess)) {
+                                    showStrictOverlayRequired = true
+                                } else {
+                                    vm.setStrict(strict)
+                                }
                             }
-                        }
-                    )
-                    OverlaySection(granted = state.overlayAccess)
+                        )
+                        OverlaySection(granted = state.overlayAccess)
 
-                    if (!state.settings.superModeStrict) {
-                        UsageAccessSection(granted = state.usageAccess)
-                        WhitelistSection(
-                            settings = state.settings,
-                            subjects = state.subjects,
-                            onOpenPicker = { subjectId -> navController.navigate(Routes.appPicker(subjectId)) }
-                        )
-                    } else {
-                        EmergencyPinSection(
-                            configured = state.settings.emergencyPinHash.isNotEmpty(),
-                            onEdit = { showPinEditor = true }
-                        )
+                        if (!state.settings.superModeStrict) {
+                            UsageAccessSection(granted = state.usageAccess)
+                            WhitelistSection(
+                                settings = state.settings,
+                                subjects = state.subjects,
+                                onOpenPicker = { subjectId -> navController.navigate(Routes.appPicker(subjectId)) }
+                            )
+                        } else {
+                            EmergencyPinSection(
+                                configured = state.settings.emergencyPinHash.isNotEmpty(),
+                                onEdit = { showPinEditor = true }
+                            )
+                        }
                     }
                 }
             }
@@ -256,10 +275,18 @@ private fun StatusCard(enabled: Boolean, onChange: (Boolean) -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(14.dp))
-        if (enabled) {
-            SecondaryButton(text = "关闭学霸模式", onClick = { onChange(false) })
-        } else {
-            PrimaryButton(text = "开启学霸模式", onClick = { onChange(true) })
+        AnimatedContent(
+            targetState = enabled,
+            transitionSpec = {
+                fadeIn(tween(AppMotion.State)) togetherWith fadeOut(tween(AppMotion.Tab))
+            },
+            label = "super-mode-action"
+        ) { isEnabled ->
+            if (isEnabled) {
+                SecondaryButton(text = "关闭学霸模式", onClick = { onChange(false) })
+            } else {
+                PrimaryButton(text = "开启学霸模式", onClick = { onChange(true) })
+            }
         }
     }
 }
@@ -325,17 +352,23 @@ private fun OverlaySection(granted: Boolean) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
-        if (detailOpen) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                if (granted)
-                    "「显示在其他应用上层」生效中:专注期间对非白名单应用渲染全屏锁定层,直接拦截触摸,消除按 Home 键后的最大逃逸口。"
-                else
-                    "开启「显示在其他应用上层」后,专注期间对非白名单应用渲染全屏锁定层直接拦截触摸;" +
-                        "未授权时,严格模式入口和开钟按钮都会先要求授权,不会假装已经锁定。注意:覆盖层无法拦截下拉状态栏。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        AnimatedVisibility(
+            visible = detailOpen,
+            enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+            exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+        ) {
+            Column {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (granted)
+                        "「显示在其他应用上层」生效中:专注期间对非白名单应用渲染全屏锁定层,直接拦截触摸,消除按 Home 键后的最大逃逸口。"
+                    else
+                        "开启「显示在其他应用上层」后,专注期间对非白名单应用渲染全屏锁定层直接拦截触摸;" +
+                            "未授权时,严格模式入口和开钟按钮都会先要求授权,不会假装已经锁定。注意:覆盖层无法拦截下拉状态栏。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         if (!granted) {
             Spacer(Modifier.height(12.dp))
@@ -464,13 +497,19 @@ private fun EmergencyPinSection(configured: Boolean, onEdit: () -> Unit) {
             text = if (configured) "修改紧急退出密码" else "设置 6 位紧急退出密码",
             onClick = onEdit
         )
-        if (!configured) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "未设置密码时严格模式无法紧急退出",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
+        AnimatedVisibility(
+            visible = !configured,
+            enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+            exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+        ) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "未设置密码时严格模式无法紧急退出",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
         }
     }
 }
@@ -504,12 +543,19 @@ private fun PinEditorDialog(onSave: (String) -> Unit, onDismiss: () -> Unit) {
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                 )
-                if (second.isNotEmpty() && first != second) {
-                    Text(
-                        "两次输入不一致",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                AnimatedVisibility(
+                    visible = second.isNotEmpty() && first != second,
+                    enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
+                    exit = fadeOut(tween(AppMotion.Tab)) + shrinkVertically(tween(AppMotion.Tab))
+                ) {
+                    Column {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "两次输入不一致",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         },

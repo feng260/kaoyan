@@ -4,7 +4,13 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.drawable.Drawable
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,11 +62,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.yanzhong.app.YanZhongApp
 import com.yanzhong.app.ui.theme.AppIcons
+import com.yanzhong.app.ui.theme.AppMotion
 import com.yanzhong.app.ui.theme.CONTENT_MAX_WIDTH
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.RowDivider
 import com.yanzhong.app.ui.theme.SkeletonBlock
 import com.yanzhong.app.ui.theme.SubPageHeader
+import com.yanzhong.app.ui.theme.appScreenBrush
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -184,7 +192,10 @@ fun AppPickerScreen(
     BackHandler(enabled = state.isDirty) { showDiscardConfirm = true }
 
     // 平板:限宽 720dp 居中
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        Modifier.fillMaxSize().background(appScreenBrush()),
+        contentAlignment = Alignment.TopCenter
+    ) {
         Column(
             Modifier
                 .widthIn(max = CONTENT_MAX_WIDTH)
@@ -246,31 +257,38 @@ fun AppPickerScreen(
                 ) { Text("清空") }
             }
 
-            if (state.loading) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    repeat(6) {
-                        SkeletonBlock(height = 48.dp)
+            AnimatedContent(
+                targetState = state.loading,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                transitionSpec = {
+                    fadeIn(tween(AppMotion.State, easing = AppMotion.EnterEasing)) togetherWith
+                        fadeOut(tween(AppMotion.Tab))
+                },
+                label = "app-list-loading"
+            ) { loading ->
+                if (loading) {
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        repeat(6) {
+                            SkeletonBlock(height = 48.dp)
+                        }
                     }
-                }
-            } else {
-                val apps = vm.filtered(state.apps)
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp)
-                ) {
-                    itemsIndexed(apps, key = { _, app -> app.pkg }) { index, app ->
-                        AppRow(
-                            app = app,
-                            checked = app.pkg in state.selected,
-                            onToggle = { vm.toggle(app.pkg) }
-                        )
-                        if (index < apps.lastIndex) RowDivider(startIndent = 44.dp)
+                } else {
+                    val apps = vm.filtered(state.apps)
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp)
+                    ) {
+                        itemsIndexed(apps, key = { _, app -> app.pkg }) { index, app ->
+                            AppRow(
+                                app = app,
+                                checked = app.pkg in state.selected,
+                                onToggle = { vm.toggle(app.pkg) }
+                            )
+                            if (index < apps.lastIndex) RowDivider(startIndent = 44.dp)
+                        }
                     }
                 }
             }
