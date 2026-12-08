@@ -16,13 +16,16 @@ import com.yanzhong.app.data.stats.LearningProfile
 import com.yanzhong.app.data.stats.buildLearningProfile
 import com.yanzhong.app.util.TimeUtils
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,7 +50,8 @@ data class MineUiState(
     val streak: Int = 0,
     val learningProfile: LearningProfile = LearningProfile(),
     val account: AccountState = AccountState.Loading,
-    val identity: TokenStore.IdentityCache = TokenStore.IdentityCache()
+    val identity: TokenStore.IdentityCache = TokenStore.IdentityCache(),
+    val today: LocalDate = LocalDate.now()
 )
 
 class MineViewModel(app: Application) : AndroidViewModel(app) {
@@ -62,7 +66,14 @@ class MineViewModel(app: Application) : AndroidViewModel(app) {
         if (loggedIn) AccountState.LoggedIn(username) else AccountState.LoggedOut
     }
 
-    val uiState: StateFlow<MineUiState> = combine(
+    private val dayKey: Flow<LocalDate> = flow {
+        while (true) {
+            emit(Instant.ofEpochMilli(TimeUtils.now()).atZone(ZoneId.systemDefault()).toLocalDate())
+            delay(60_000L)
+        }
+    }.distinctUntilChanged()
+
+    private val contentState = combine(
         settingsRepo.settings,
         repo.observeSubjects(),
         repo.observeSessions(),
@@ -84,6 +95,10 @@ class MineViewModel(app: Application) : AndroidViewModel(app) {
             account = account,
             identity = identity
         )
+    }
+
+    val uiState: StateFlow<MineUiState> = combine(contentState, dayKey) { state, today ->
+        state.copy(today = today)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MineUiState())
 
     init {

@@ -43,14 +43,62 @@ import kotlinx.serialization.json.encodeToJsonElement
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
 
-/** 今日待办视图模型:一次性(含过期) + 重复模板按规则展开(PRD 3.3) */
+/** 今日视图:今天到期的一次性任务、今天完成的，以及更早未完成的逾期任务。 */
 data class TodayView(
     val open: List<TaskEntity> = emptyList(),
-    val done: List<TaskEntity> = emptyList()
+    val done: List<TaskEntity> = emptyList(),
+    val overdue: List<TaskEntity> = emptyList()
 )
+
+internal fun buildTodayView(
+    allOpen: List<TaskEntity>,
+    templates: List<TaskEntity>,
+    allDone: List<TaskEntity>,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): TodayView {
+    val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val dayStart = date.atStartOfDay(zone).toInstant().toEpochMilli()
+    val dayEnd = date.atTime(LocalTime.MAX).atZone(zone).toInstant().toEpochMilli()
+    val todayDow = date.dayOfWeek
+    val expanded = templates.filter { template ->
+        !template.builtin && when (template.repeatRule) {
+            RepeatRule.DAILY -> true
+            RepeatRule.WEEKLY -> (template.repeatDays shr (todayDow.value - 1)) and 1 == 1
+            else -> false
+        }
+    }
+    val todayOneShot = allOpen.filter {
+        !it.builtin && it.repeatRule == RepeatRule.NONE &&
+            it.dueAt?.let { dueAt -> dueAt in dayStart..dayEnd } == true
+    }
+    val overdue = allOpen.filter {
+        !it.builtin && it.repeatRule == RepeatRule.NONE &&
+            it.dueAt?.let { dueAt -> dueAt < dayStart } == true
+    }
+    val open = (todayOneShot + expanded.filter { template ->
+        allDone.none {
+            it.repeatParentId == template.id &&
+                it.completedAt?.let { completedAt -> completedAt in dayStart..dayEnd } == true
+        }
+    }).sortedWith(
+        compareBy<TaskEntity> { it.planStartTime ?: "99:99" }
+            .thenBy { it.priority }
+            .thenBy { it.dueAt ?: Long.MAX_VALUE }
+    )
+    val done = allDone.filter {
+        !it.builtin && it.completedAt?.let { completedAt -> completedAt in dayStart..dayEnd } == true
+    }
+    return TodayView(
+        open = open,
+        done = done,
+        overdue = overdue.sortedWith(compareBy<TaskEntity> { it.dueAt }.thenBy { it.priority }),
+    )
+}
 
 /** 批量添加科目的配色盘(ARGB 长整型,避免仓库层依赖 Compose 颜色类型) */
 private val subjectPalette = longArrayOf(
@@ -414,35 +462,7 @@ class StudyRepository(private val db: YanZhongDatabase) {
             db.taskDao().observeDoneTasks(),
             tickingNow()
         ) { allOpen, templates, allDone, now ->
-            val dayStart = TimeUtils.dayStartOf(now)
-            val dayEnd = TimeUtils.dayEndOf(now)
-            val todayDow = Instant.ofEpochMilli(now).atZone(zone).dayOfWeek
-            val expanded = templates.filter { template ->
-                // 内置参考计划包只作参考,生成 AI 计划前不展开进今日待办
-                !template.builtin && when (template.repeatRule) {
-                    RepeatRule.DAILY -> true
-                    RepeatRule.WEEKLY -> (template.repeatDays shr (todayDow.value - 1)) and 1 == 1
-                    else -> false
-                }
-            }
-            TodayView(
-                open = (allOpen.filter {
-                    !it.builtin && it.repeatRule == RepeatRule.NONE && it.dueAt != null && it.dueAt <= dayEnd
-                } +
-                    // 当日已完成的重复模板不再出现在待办(repeatParentId 标记今日 DONE 实例)
-                    expanded.filter { template ->
-                        allDone.none { it.repeatParentId == template.id && it.completedAt != null && it.completedAt in dayStart..dayEnd }
-                    })
-                    // 计划项按服务端排定的开始时刻走时间轴;没有时刻的手工任务排在其后
-                    .sortedWith(
-                        compareBy<TaskEntity> { it.planStartTime ?: "99:99" }
-                            .thenBy { it.priority }
-                            .thenBy { it.dueAt ?: Long.MAX_VALUE }
-                    ),
-                done = allDone.filter {
-                    !it.builtin && it.completedAt?.let { completedAt -> completedAt in dayStart..dayEnd } == true
-                }
-            )
+            buildTodayView(allOpen, templates, allDone, now, zone)
         }
     }
 

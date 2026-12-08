@@ -37,6 +37,17 @@ import kotlinx.coroutines.launch
 const val LEGAL_PATH_TERMS = "terms"
 const val LEGAL_PATH_PRIVACY = "privacy"
 
+/** APP 备案号;展示在「我的 → 关于」,点击跳转工信部备案查询 */
+const val ICP_NUMBER = "豫ICP备2026063625号-1A"
+
+fun openIcp(context: Context) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://beian.miit.gov.cn/"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(context, "没能打开浏览器。备案查询地址:https://beian.miit.gov.cn/", Toast.LENGTH_LONG).show()
+    }
+}
+
 /** 协议全文的线上地址:换服务器(比如自建调试服)时链接跟着走,不会指向别人的站点 */
 suspend fun legalUrl(path: String): String {
     val base = effectiveServerUrl().trim().trimEnd('/')

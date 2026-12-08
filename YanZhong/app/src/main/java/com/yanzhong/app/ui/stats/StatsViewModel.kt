@@ -120,10 +120,7 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
         val (from, to) = windowOf(range)
         val doneFlow = container.database.taskDao()
             .observeDoneBetween(from, to)
-        val openFlow = when (range) {
-            StatsRange.TODAY -> container.database.taskDao().observeTodayOneShot(to)
-            else -> container.database.taskDao().observeDueBetween(from, to)
-        }
+        val openFlow = container.database.taskDao().observeDueBetween(from, to)
         combine(
             repo.observeDurationMin(from, to),
             repo.observeCount(from, to),

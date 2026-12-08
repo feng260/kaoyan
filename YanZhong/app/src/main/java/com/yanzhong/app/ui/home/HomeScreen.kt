@@ -300,6 +300,7 @@ fun HomeScreen(
                         }
                         taskListSection(
                             openTasks = state.today.open,
+                            overdueTasks = state.today.overdue,
                             doneTasks = state.today.done,
                             subjects = state.subjects,
                             today = state.now,
@@ -484,6 +485,7 @@ fun HomeScreen(
             // 待办逐项 item 化(key=id):增删位移动画 + 互不牵连重组;断点间距在 header 内
             taskListSection(
                 openTasks = state.today.open,
+                overdueTasks = state.today.overdue,
                 doneTasks = state.today.done,
                 subjects = state.subjects,
                 today = state.now,

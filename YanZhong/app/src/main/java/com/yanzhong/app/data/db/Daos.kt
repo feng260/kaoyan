@@ -111,12 +111,6 @@ interface TaskDao {
     @Query("SELECT * FROM task WHERE status = 0 ORDER BY priority, dueAt")
     fun observeOpenTasks(): Flow<List<TaskEntity>>
 
-    @Query(
-        "SELECT * FROM task WHERE status = 0 AND dueAt IS NOT NULL AND dueAt <= :dayEnd " +
-            "ORDER BY priority, dueAt"
-    )
-    fun observeTodayOneShot(dayEnd: Long): Flow<List<TaskEntity>>
-
     @Query("SELECT * FROM task WHERE repeatRule != 0 AND status = 0 ORDER BY priority")
     fun observeRepeatTemplates(): Flow<List<TaskEntity>>
 

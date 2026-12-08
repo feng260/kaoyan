@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,7 +66,9 @@ import com.yanzhong.app.ui.guide.GuideAnchors
 import com.yanzhong.app.ui.guide.LocalGuideController
 import com.yanzhong.app.ui.guide.ProvideGuideSpec
 import com.yanzhong.app.ui.guide.mineGuide
+import com.yanzhong.app.ui.legal.ICP_NUMBER
 import com.yanzhong.app.ui.legal.PolicyLinksRow
+import com.yanzhong.app.ui.legal.openIcp
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.nav.navigateTab
 import com.yanzhong.app.ui.profile.UserAvatar
@@ -432,6 +436,13 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                         )
                         RowDivider()
                         ListRow(
+                            title = "备案号",
+                            subtitle = ICP_NUMBER,
+                            icon = AppIcons.Info,
+                            onClick = { openIcp(context) }
+                        )
+                        RowDivider()
+                        ListRow(
                             title = "检查更新",
                             subtitle = if (checkingUpdate) "正在检查…" else "当前版本 v${BuildConfig.VERSION_NAME}",
                             icon = AppIcons.Download,
@@ -566,7 +577,8 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
 
 // ---------- 头部卡 ----------
 
-/** 渐变头部卡：身份与登录状态，整卡点击进入账号页 */
+/** 渐变头部卡：身份、登录状态与每日励志标签，整卡点击进入账号页 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeaderCard(state: MineUiState, onOpenAccount: () -> Unit) {
     val username = when (val account = state.account) {
@@ -581,6 +593,7 @@ private fun HeaderCard(state: MineUiState, onOpenAccount: () -> Unit) {
         AccountState.Loading -> " "
     }
     val displayName = state.identity.nickname?.takeIf { it.isNotBlank() } ?: username
+    val tags = remember(state.today) { motivationalTagsFor(state.today) }
 
     GradientCard(onClick = onOpenAccount) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -608,6 +621,28 @@ private fun HeaderCard(state: MineUiState, onOpenAccount: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.8f)
                 )
+                if (tags.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        tags.forEach { tag ->
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    tag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.92f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
             Icon(
                 AppIcons.ChevronRight,

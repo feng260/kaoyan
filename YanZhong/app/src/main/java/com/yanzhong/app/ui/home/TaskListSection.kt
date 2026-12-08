@@ -66,6 +66,7 @@ import com.yanzhong.app.util.TimeUtils
  *  LazyListScope 扩展:待办逐项成 item(key=id),增删带位移动画且互不牵连重组 */
 fun LazyListScope.taskListSection(
     openTasks: List<TaskEntity>,
+    overdueTasks: List<TaskEntity>,
     doneTasks: List<TaskEntity>,
     subjects: List<SubjectEntity>,
     today: Long,
@@ -121,6 +122,32 @@ fun LazyListScope.taskListSection(
                 fadeOutSpec = tween(AppMotion.Tab)
             )
         )
+    }
+
+    if (overdueTasks.isNotEmpty()) {
+        item(key = "overdue-section-header") {
+            SectionHeader(title = "逾期", meta = "${overdueTasks.size} 项")
+        }
+        items(overdueTasks, key = { it.id }) { task ->
+            val subject = subjects.firstOrNull { it.id == task.subjectId }
+            TaskRow(
+                task = task,
+                subjectColor = subject?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary,
+                subjectName = subject?.name ?: "未分类",
+                overdue = true,
+                planSlot = planSlots[task.id],
+                onComplete = { onComplete(task) },
+                onPostpone = { onPostpone(task) },
+                onPostponeRequest = { onPostponeRequest(task) },
+                onStartFocus = { onStartFocus(task) },
+                onClick = { onTaskClick(task) },
+                modifier = Modifier.animateItem(
+                    fadeInSpec = tween(AppMotion.State, easing = AppMotion.EnterEasing),
+                    placementSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
+                    fadeOutSpec = tween(AppMotion.Tab)
+                )
+            )
+        }
     }
 
     if (doneTasks.isNotEmpty()) {
