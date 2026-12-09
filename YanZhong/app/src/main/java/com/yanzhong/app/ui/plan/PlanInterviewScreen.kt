@@ -66,6 +66,7 @@ import com.yanzhong.app.data.remote.InterviewMessageDto
 import com.yanzhong.app.data.remote.PlanBriefDto
 import com.yanzhong.app.data.remote.PlanDto
 import com.yanzhong.app.data.remote.PlanItemDto
+import com.yanzhong.app.ui.ai.QuotaExhaustedDialog
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
@@ -353,6 +354,7 @@ fun PlanInterviewScreen(
                 today = state.todayUsage,
                 month = state.monthUsage,
                 byFeature = state.usageByFeature,
+                quota = state.todayQuota,
                 onDismiss = vm::dismissUsageSheet
             )
         }
@@ -369,6 +371,15 @@ fun PlanInterviewScreen(
                     }
                 },
                 onDismiss = vm::dismissLockedConflict
+            )
+        }
+        if (state.quotaExhausted) {
+            QuotaExhaustedDialog(
+                onGoSettings = {
+                    vm.dismissQuotaDialog()
+                    navController.navigate(Routes.AI_SETTINGS) { launchSingleTop = true }
+                },
+                onDismiss = vm::dismissQuotaDialog
             )
         }
     }

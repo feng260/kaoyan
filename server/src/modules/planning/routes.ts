@@ -4,6 +4,7 @@ import { ApiError } from '../../middlewares/error'
 import { requireAuth } from '../../middlewares/auth'
 import { apiLimit } from '../../middlewares/ratelimit'
 import { aiUsageMeter } from '../../middlewares/aiUsage'
+import { aiAccessGate } from '../../middlewares/aiAccess'
 import { currentUsageSummary } from '../../shared/llm/usage'
 import { hub } from '../../shared/ws/Hub'
 import { briefPatchSchema, profileInputSchema, type ProfileInput } from './schemas'
@@ -150,7 +151,7 @@ router.patch('/plans/brief', requireAuth, apiLimit(), async ctx => {
 })
 
 /** 生成计划:同一档案重复调用是幂等的(内容一致),但会产出新版本并归档旧版本 */
-router.post('/plans/generate', requireAuth, apiLimit(), aiUsageMeter(), async ctx => {
+router.post('/plans/generate', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {
   const parsed = generateSchema.safeParse(ctx.request.body ?? {})
   if (!parsed.success) throw new ApiError(400, 'INVALID_PARAMS', '生成参数不合法')
   const plan = await planningService.generatePlanDraft(ctx.state.auth!.userGuid, dropNulls(parsed.data ?? {}))
@@ -163,7 +164,7 @@ router.post('/plans/generate', requireAuth, apiLimit(), aiUsageMeter(), async ct
  * 进度同时通过 WebSocket 的 planGeneration 事件推送;客户端也可以用下面的 GET 轮询兜底。
  * 同一用户已有运行中的任务时复用同一个 jobId,连点不会产出多份草稿。
  */
-router.post('/plans/generate/jobs', requireAuth, apiLimit(), async ctx => {
+router.post('/plans/generate/jobs', requireAuth, apiLimit(), aiAccessGate(), async ctx => {
   const userGuid = ctx.state.auth!.userGuid
   const deviceId = ctx.state.auth!.deviceId
   const parsed = generateSchema.safeParse(ctx.request.body ?? {})
@@ -171,7 +172,7 @@ router.post('/plans/generate/jobs', requireAuth, apiLimit(), async ctx => {
   const { jobId, job } = await planningService.startGeneration(userGuid, updated => {
     hub.sendToUser(userGuid, { type: 'planGeneration', job: updated, serverTime: Date.now() }, deviceId)
     if (updated.status === 'done') notifyPlanChanged(userGuid, deviceId)
-  }, dropNulls(parsed.data ?? {}))
+  }, dropNulls(parsed.data ?? {}), ctx.state.aiAccess?.llm)
   ctx.status = 202
   ctx.body = { jobId, job, serverTime: Date.now() }
 })
@@ -197,7 +198,7 @@ router.post('/plans/:id/confirm', requireAuth, apiLimit(), async ctx => {
  * 返回 { reply, options, done, brief }:done 为 true 时客户端显示「生成完整计划」。
  * 必须注册在 `/plans/:id` 之前。
  */
-router.post('/plans/interview', requireAuth, apiLimit(), aiUsageMeter(), async ctx => {
+router.post('/plans/interview', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {
   const parsed = interviewSchema.safeParse(ctx.request.body ?? {})
   if (!parsed.success) {
     throw new ApiError(400, 'INVALID_PARAMS', '面谈参数不合法')
@@ -213,7 +214,7 @@ router.post('/plans/interview', requireAuth, apiLimit(), aiUsageMeter(), async c
  * 课表图片识别:返回识别到的固定占用与存疑提示,由用户校正后再随问卷一起提交。
  * 必须注册在 `/plans/:id` 之前。
  */
-router.post('/plans/timetable', requireAuth, apiLimit(), aiUsageMeter(), async ctx => {
+router.post('/plans/timetable', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {
   const parsed = timetableSchema.safeParse(ctx.request.body ?? {})
   if (!parsed.success) {
     throw new ApiError(400, 'INVALID_PARAMS', '课表图片不合法(需要 base64 或链接,且不超过 8mb)')
@@ -238,7 +239,7 @@ const adjustSchema = z.object({
  * 返回 { adjustment, reply, plan }:adjustment 为 null 时 reply 是追问/闲聊回复。
  * 必须注册在 `/plans/:id` 之前(与 interview/timetable 同理)。
  */
-router.post('/plans/adjust', requireAuth, apiLimit(), aiUsageMeter(), async ctx => {
+router.post('/plans/adjust', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {
   const parsed = adjustSchema.safeParse(ctx.request.body)
   if (!parsed.success) throw parsed.error
   const result = await planningService.adjust(ctx.state.auth!.userGuid, {
@@ -323,7 +324,7 @@ router.get('/plans/active/document', requireAuth, async ctx => {
  * 每日清单不动,只重写 documentJson。服务端要跑 5 段并发的文档生成,耗时约 1-2 分钟。
  * 必须注册在 `/plans/:id` 之前。
  */
-router.post('/plans/active/document', requireAuth, apiLimit(), aiUsageMeter(), async ctx => {
+router.post('/plans/active/document', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {
   const document = await planningService.regenerateActiveDocument(ctx.state.auth!.userGuid)
   ctx.body = { document, usage: currentUsageSummary(), serverTime: Date.now() }
 })

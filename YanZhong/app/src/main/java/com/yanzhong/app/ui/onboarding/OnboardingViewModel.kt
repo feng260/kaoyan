@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.yanzhong.app.YanZhongApp
 import com.yanzhong.app.data.remote.*
 import com.yanzhong.app.data.util.compressImageToBase64
+import com.yanzhong.app.ui.plan.isQuotaExhausted
+import com.yanzhong.app.ui.plan.planServerError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -55,6 +57,8 @@ data class OnboardingUiState(
     val timetableBusy: Boolean = false,
     val timetableNotice: String = "",
     val timetableNoticeIsError: Boolean = false,
+    /** 课表识别被额度拦下(402) */
+    val quotaExhausted: Boolean = false,
     val message: String = "",
     val messageIsError: Boolean = false,
     /** 服务端已落库的档案(回填问卷用) */
@@ -902,6 +906,10 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }, { e ->
+                    if (e.planServerError()?.isQuotaExhausted() == true) {
+                        _ui.update { it.copy(timetableBusy = false, quotaExhausted = true) }
+                        return@fold
+                    }
                     val http = e as? retrofit2.HttpException
                     val notice = when {
                         http?.code() == 503 -> "服务端还没配认课表的模型,先手动把占用补上就行"
@@ -917,6 +925,8 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(timetableNotice = "", timetableNoticeIsError = false) }
         }
     }
+
+    fun dismissQuotaDialog() { _ui.update { it.copy(quotaExhausted = false) } }
 
     // ---------------- 校验 ----------------
 

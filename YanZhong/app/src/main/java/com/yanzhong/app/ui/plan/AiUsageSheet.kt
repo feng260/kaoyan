@@ -12,8 +12,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.yanzhong.app.data.remote.AiQuotaDto
 import com.yanzhong.app.data.remote.AiUsageFeatureDto
 import com.yanzhong.app.data.remote.UsageSummaryDto
+import com.yanzhong.app.ui.ai.AiQuotaFormat
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppSheet
 
@@ -23,6 +25,7 @@ fun AiUsageSheet(
     today: UsageSummaryDto?,
     month: UsageSummaryDto?,
     byFeature: List<AiUsageFeatureDto>,
+    quota: AiQuotaDto?,
     onDismiss: () -> Unit,
 ) {
     AppSheet(title = "AI 用量", onDismiss = onDismiss) {
@@ -31,6 +34,14 @@ fun AiUsageSheet(
             UsageCard("本月", month, Modifier.weight(1f))
         }
         Spacer(Modifier.height(14.dp))
+        if (quota != null) {
+            Text(
+                "剩余额度 ${AiQuotaFormat.tokens(quota.balance)} / ${AiQuotaFormat.tokens(quota.cap)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         if (byFeature.isEmpty()) {
             Text("本月还没有 AI 调用记录", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -18,6 +18,7 @@ const event = (patch: Partial<LlmUsageEvent> = {}): LlmUsageEvent => ({
   completionTokens: 5,
   totalTokens: 15,
   estimated: false,
+  source: 'owner',
   ...patch,
 })
 

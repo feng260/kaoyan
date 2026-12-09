@@ -1,6 +1,6 @@
 import { env } from '../../config/env'
 import {
-  estimatePromptTokens, estimateTokens, normalizeUsage, recordLlmUsage,
+  estimatePromptTokens, estimateTokens, normalizeUsage, recordLlmUsage, currentLlmConfig,
   type LlmUsageEvent,
 } from './usage'
 
@@ -51,10 +51,11 @@ function toUsageEvent(
   model: string,
   rawUsage: unknown,
   content: string | null,
+  source: 'owner' | 'byok',
 ): LlmUsageEvent {
   const normalized = normalizeUsage(rawUsage)
   if (normalized) {
-    return { feature: options.feature, model, ...normalized, estimated: false }
+    return { feature: options.feature, model, ...normalized, estimated: false, source }
   }
   const promptTokens = estimatePromptTokens(options.messages)
   const completionTokens = estimateTokens(content ?? '')
@@ -65,13 +66,18 @@ function toUsageEvent(
     completionTokens,
     totalTokens: promptTokens + completionTokens,
     estimated: true,
+    source,
   }
 }
 
 /** 调一次对话补全,返回首条候选的文本内容。失败一律抛 LlmError,由调用方决定降级策略。 */
 export async function chatComplete(options: ChatOptions): Promise<string> {
-  const config = options.vision ? env.llm.vision : env.llm
-  if (options.vision && (!config.apiKey || !config.model)) {
+  // 只有 BYOK 上下文才是权威配置(对话与识图同一套);owner 上下文只是主配置的副本,
+  // 不能让它的存在吞掉 LLM_VISION_*,否则视觉模型配置形同虚设
+  const contextual = currentLlmConfig()
+  const useByok = contextual?.source === 'byok'
+  const config = useByok ? contextual : (options.vision ? env.llm.vision : env.llm)
+  if (!useByok && options.vision && (!config.apiKey || !config.model)) {
     throw new LlmError('NOT_CONFIGURED', '未配置视觉模型(需要 LLM_VISION_API_KEY 与 LLM_VISION_MODEL)')
   }
   if (!config.apiKey) {
@@ -94,6 +100,9 @@ export async function chatComplete(options: ChatOptions): Promise<string> {
         },
         body: JSON.stringify(body),
         signal: controller.signal,
+        // BYOK 地址是用户可控的:一旦允许跟随 3xx,校验过的域名可以把请求转去内网(SSRF)。
+        // 站长自己的 env.llm 从不重定向,所以无条件下拒绝跳转没有副作用。
+        redirect: 'error',
       })
     } finally {
       clearTimeout(timeout)
@@ -139,7 +148,7 @@ export async function chatComplete(options: ChatOptions): Promise<string> {
       const text = message?.content
       content = typeof text === 'string' && text.trim() ? text : null
       // 每次拿到 200 都记一条:空内容触发的重试同样被厂商计费,不能漏
-      recordLlmUsage(toUsageEvent(options, config.model, payload?.usage, content))
+      recordLlmUsage(toUsageEvent(options, config.model, payload?.usage, content, contextual?.source ?? 'owner'))
       if (content !== null) break
 
       // 200 空响应:先怀疑 json_object 空壳(去掉约束),再怀疑思考型模型吃满预算(翻倍)。

@@ -327,8 +327,68 @@ data class AiUsageResp(
     val today: UsageSummaryDto = UsageSummaryDto(),
     val month: UsageSummaryDto = UsageSummaryDto(),
     val byFeature: List<AiUsageFeatureDto> = emptyList(),
+    val quota: AiQuotaDto? = null,
     val serverTime: Long = 0
 )
+
+/** 额度:余额、封顶、签到奖励与今日签到状态。旧服务端不返回:字段全部有默认值 */
+@Serializable
+data class AiQuotaDto(
+    val balance: Long = 0,
+    val cap: Long = 0,
+    val checkinReward: Long = 0,
+    val checkedInToday: Boolean = false,
+    val welcomeGranted: Boolean = false
+)
+
+/** 已保存的自带 Key 摘要:服务端永不回显明文,只给末 4 位 */
+@Serializable
+data class ByokDto(
+    val baseUrl: String = "",
+    val model: String = "",
+    val keyHint: String = "",
+    val lastVerifiedAt: Long? = null
+)
+
+@Serializable
+data class ProviderDto(
+    val id: String = "",
+    val name: String = "",
+    val baseUrl: String = "",
+    val models: List<String> = emptyList()
+)
+
+@Serializable
+data class AiEstimateDto(val planGenerateTokens: Long = 0)
+
+@Serializable
+data class AiConfigResp(
+    val mode: String = "owner",
+    val byokAvailable: Boolean = false,
+    val byok: ByokDto? = null,
+    val quota: AiQuotaDto = AiQuotaDto(),
+    val estimate: AiEstimateDto = AiEstimateDto(),
+    val providers: List<ProviderDto> = emptyList(),
+    val serverTime: Long = 0
+)
+
+@Serializable
+data class CheckinResp(
+    val granted: Long = 0,
+    val balance: Long = 0,
+    val alreadyCheckedIn: Boolean = false,
+    val capped: Boolean = false,
+    val serverTime: Long = 0
+)
+
+@Serializable
+data class SaveKeyReq(val baseUrl: String, val model: String, val apiKey: String)
+
+@Serializable
+data class ToggleKeyReq(val enabled: Boolean)
+
+@Serializable
+data class ByokResp(val byok: ByokDto? = null, val serverTime: Long = 0)
 
 /** 异步生成任务的进度(与服务端 PlanProgress 对齐) */
 @Serializable
@@ -1096,6 +1156,26 @@ interface YanzhongApi {
     /** 本人 AI token 用量:今日/本月(按设备时区)与本月按功能分项 */
     @GET("api/v1/usage/ai")
     suspend fun getAiUsage(@Query("utcOffsetMinutes") utcOffsetMinutes: Int): AiUsageResp
+
+    /** AI 设置:当前模式、额度、已保存的自带 Key 摘要与厂商预设 */
+    @GET("api/v1/ai/config")
+    suspend fun getAiConfig(@Query("utcOffsetMinutes") utcOffsetMinutes: Int): AiConfigResp
+
+    /** 每日签到领额度;当天重复调用不报错 */
+    @POST("api/v1/ai/checkin")
+    suspend fun checkin(@Query("utcOffsetMinutes") utcOffsetMinutes: Int): CheckinResp
+
+    /** 保存自己的 Key:服务端会先试调一次,通过才落库 */
+    @PUT("api/v1/ai/key")
+    suspend fun saveLlmKey(@Body body: SaveKeyReq): ByokResp
+
+    /** 只切换模式:启用自带 Key 或回到站长模型 */
+    @retrofit2.http.PATCH("api/v1/ai/key")
+    suspend fun toggleLlmKey(@Body body: ToggleKeyReq): ByokResp
+
+    /** 删除自己的 Key */
+    @DELETE("api/v1/ai/key")
+    suspend fun deleteLlmKey(): ByokResp
 
     /** 多方案调整:选中其中一条,服务端把 adjustment.changes 换成该方案的变动 */
     @POST("api/v1/plans/adjustments/{id}/select")

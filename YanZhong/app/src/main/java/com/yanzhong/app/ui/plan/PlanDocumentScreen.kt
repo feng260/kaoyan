@@ -57,6 +57,8 @@ import com.yanzhong.app.data.remote.DocCardDto
 import com.yanzhong.app.data.remote.DocChapterDto
 import com.yanzhong.app.data.remote.DocTableDto
 import com.yanzhong.app.data.remote.PlanDocumentDto
+import com.yanzhong.app.ui.ai.QuotaExhaustedDialog
+import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.MetricTile
@@ -91,6 +93,7 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
     var reloadKey by remember { mutableStateOf(0) }
     var regenerating by remember { mutableStateOf(false) }
     var regenError by remember { mutableStateOf<String?>(null) }
+    var quotaExhausted by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun regenerate() {
@@ -109,12 +112,16 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
                     regenerating = false
                 },
                 { e ->
-                    regenError = when {
-                        e is HttpException && e.code() == 404 -> "当前服务端版本较旧，不支持补生成文档"
-                        e is HttpException -> "文档生成失败(${e.code()})，请稍后重试"
-                        else -> "文档生成失败，请检查网络后重试"
-                    }
                     regenerating = false
+                    if (e.planServerError()?.isQuotaExhausted() == true) {
+                        quotaExhausted = true
+                    } else {
+                        regenError = when {
+                            e is HttpException && e.code() == 404 -> "当前服务端版本较旧，不支持补生成文档"
+                            e is HttpException -> "文档生成失败(${e.code()})，请稍后重试"
+                            else -> "文档生成失败，请检查网络后重试"
+                        }
+                    }
                 },
             )
         }
@@ -148,6 +155,16 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
             }
         }
         loading = false
+    }
+
+    if (quotaExhausted) {
+        QuotaExhaustedDialog(
+            onGoSettings = {
+                quotaExhausted = false
+                navController.navigate(Routes.AI_SETTINGS) { launchSingleTop = true }
+            },
+            onDismiss = { quotaExhausted = false }
+        )
     }
 
     Box(Modifier.fillMaxSize()) {

@@ -37,10 +37,16 @@ model User {
   birthday     String? @db.VarChar(10) // YYYY-MM-DD
   avatarPreset String? @db.VarChar(32) // 预设头像 key,与 avatarData 互斥
   avatarData   String? @db.Text // 自定义头像裸 base64(JPEG/PNG/WebP)
+  // AI 额度:余额制,签到领取,不清零
+  aiQuotaBalance     Int       @default(0)
+  aiWelcomeGrantedAt DateTime?
 
   profile  UserProfile?
   plans    Plan[]
   llmUsage LlmUsage[]
+  llmKey      UserLlmKey?
+  checkins    AiCheckin[]
+  quotaLedger AiQuotaLedger[]
 
   @@map("users")
 }
@@ -371,12 +377,14 @@ model LlmUsage {
   completionTokens Int
   totalTokens      Int
   estimated        Boolean  @default(false)
+  source           String   @default("owner") @db.VarChar(8) // owner(站长模型) / byok(用户自付)
   createdAt        DateTime @default(now())
 
   user User @relation(fields: [userGuid], references: [guid], onDelete: Cascade)
 
   @@index([userGuid, createdAt])
   @@index([createdAt])
+  @@index([source, createdAt])
   @@map("llm_usage")
 }
 
@@ -395,4 +403,56 @@ model EmailCode {
 
   @@index([email, purpose, createdAt])
   @@map("email_codes")
+}
+
+// ---------- AI 额度与自带 Key ----------
+
+/// 用户的自带 Key:密文落库,接口永不回显明文
+model UserLlmKey {
+  id             Int       @id @default(autoincrement())
+  userGuid       String    @unique @db.VarChar(36)
+  baseUrl        String    @db.VarChar(255)
+  model          String    @db.VarChar(64)
+  apiKeyCipher   String    @db.Text        // base64(iv(12) | tag(16) | ciphertext)
+  keyHint        String    @db.VarChar(12) // 仅末 4 位,仅用于界面展示
+  enabled        Boolean   @default(true)  // false = 暂用自己的 Key,回到站长模型
+  lastVerifiedAt DateTime?
+  lastError      String?   @db.VarChar(200)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user User @relation(fields: [userGuid], references: [guid], onDelete: Cascade)
+
+  @@map("user_llm_keys")
+}
+
+/// 签到记录:自然键保证同一天只签一次
+model AiCheckin {
+  id            Int      @id @default(autoincrement())
+  userGuid      String   @db.VarChar(36)
+  dayKey        Int      // 客户端时区下的 epochDay
+  grantedTokens Int
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userGuid], references: [guid], onDelete: Cascade)
+
+  @@unique([userGuid, dayKey])
+  @@index([userGuid, createdAt])
+  @@map("ai_checkins")
+}
+
+/// 额度流水:余额从哪来、扣到哪去,必须可查
+model AiQuotaLedger {
+  id           Int      @id @default(autoincrement())
+  userGuid     String   @db.VarChar(36)
+  delta        Int      // 正数发放,负数扣减
+  reason       String   @db.VarChar(16) // welcome / checkin / consume / admin
+  refId        String?  @db.VarChar(64) // 关联标识(feature 名 / 管理员备注)
+  balanceAfter Int
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userGuid], references: [guid], onDelete: Cascade)
+
+  @@index([userGuid, createdAt])
+  @@map("ai_quota_ledger")
 }

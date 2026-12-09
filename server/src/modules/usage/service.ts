@@ -9,6 +9,7 @@ export type UsageCountRow = {
   completionTokens: number
   totalTokens: number
   estimated: boolean
+  source?: string
   createdAt?: Date
 }
 
@@ -37,6 +38,8 @@ export type AdminUsage = {
   totals: UsageSummary & { activeUsers: number }
   topUsers: AdminUsageUser[]
   byFeature: UsageFeatureSummary[]
+  bySource: Array<{ source: string; totalTokens: number; calls: number }>
+  byokUsers: number
   estimatedCostCny: number | null
 }
 
@@ -130,12 +133,26 @@ export function buildAdminUsage(input: {
     })
     .sort((a, b) => b.totalTokens - a.totalTokens)
     .slice(0, 100)
+  const sourceOf = (item: UsageCountRow) => item.source ?? 'owner'
+  const bySourceMap = new Map<string, { totalTokens: number; calls: number }>()
+  for (const item of rows) {
+    const entry = bySourceMap.get(sourceOf(item)) ?? { totalTokens: 0, calls: 0 }
+    entry.totalTokens += item.totalTokens
+    entry.calls += 1
+    bySourceMap.set(sourceOf(item), entry)
+  }
+  const bySource = [...bySourceMap.entries()]
+    .map(([source, v]) => ({ source, ...v }))
+    .sort((a, b) => b.totalTokens - a.totalTokens)
+  const byokUsers = new Set(rows.filter(item => sourceOf(item) === 'byok').map(item => item.userGuid)).size
   return {
     days: input.days,
     totals: { ...summarizeRows(rows), activeUsers: perUser.size },
     topUsers,
     byFeature: summarizeByFeature(rows),
-    estimatedCostCny: estimateCostCny(rows, input.priceInPer1M, input.priceOutPer1M),
+    bySource,
+    byokUsers,
+    estimatedCostCny: estimateCostCny(rows.filter(item => sourceOf(item) === 'owner'), input.priceInPer1M, input.priceOutPer1M),
   }
 }
 
@@ -147,15 +164,18 @@ export async function getUserUsage(userGuid: string, utcOffsetMinutes: number, n
     where: { userGuid, createdAt: { gte: monthStart } },
     select: {
       feature: true, promptTokens: true, completionTokens: true,
-      totalTokens: true, estimated: true, createdAt: true,
+      totalTokens: true, estimated: true, source: true, createdAt: true,
     },
     orderBy: { createdAt: 'asc' },
   })
   const todayRows = rows.filter(item => item.createdAt >= todayStart)
+  // 动态引入避免 usage → ai → … 的静态循环依赖
+  const { aiService } = await import('../ai/service')
   return {
     today: summarizeRows(todayRows),
     month: summarizeRows(rows),
     byFeature: summarizeByFeature(rows),
+    quota: await aiService.getQuotaView(userGuid, utcOffsetMinutes, now),
   }
 }
 
@@ -176,7 +196,7 @@ export async function getAdminUsage(days: number, now = new Date()): Promise<Adm
     where: { createdAt: { gte: from } },
     select: {
       userGuid: true, feature: true, promptTokens: true, completionTokens: true,
-      totalTokens: true, estimated: true, createdAt: true,
+      totalTokens: true, estimated: true, source: true, createdAt: true,
     },
   })
   const guids = [...new Set(rows.map(item => item.userGuid))]

@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yanzhong.app.data.remote.FOUNDATION_LEVELS
 import com.yanzhong.app.data.remote.STUDY_WINDOWS
 import com.yanzhong.app.data.remote.TARGET_TYPES
+import com.yanzhong.app.ui.ai.QuotaExhaustedDialog
 import com.yanzhong.app.ui.legal.PolicyLinksRow
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
@@ -116,6 +117,9 @@ fun OnboardingScreen(vm: OnboardingViewModel, modifier: Modifier = Modifier) {
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
+        if (state.quotaExhausted) {
+            QuotaExhaustedDialog(onGoSettings = null, onDismiss = vm::dismissQuotaDialog)
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()

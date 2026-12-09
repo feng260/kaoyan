@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.yanzhong.app.YanZhongApp
 import com.yanzhong.app.data.remote.AdjustmentDto
 import com.yanzhong.app.data.remote.AdjustReq
+import com.yanzhong.app.data.remote.AiQuotaDto
 import com.yanzhong.app.data.remote.AiUsageFeatureDto
 import com.yanzhong.app.data.remote.ApiClient
 import com.yanzhong.app.data.remote.BriefSubjectPatch
@@ -98,6 +99,10 @@ data class InterviewUiState(
     /** 本月累计与按功能分项:用量弹层用 */
     val monthUsage: UsageSummaryDto? = null,
     val usageByFeature: List<AiUsageFeatureDto> = emptyList(),
+    /** AI 入口被额度拦下(402):弹「去签到 / 填 Key」对话框,而不是只显示一句错误 */
+    val quotaExhausted: Boolean = false,
+    /** 今日剩余额度;旧服务端不返回时为 null,用量弹层整行隐藏 */
+    val todayQuota: AiQuotaDto? = null,
     /** 用量详情弹层是否可见 */
     val showUsageSheet: Boolean = false,
     /** 最近一次生成(异步或同步回退)的 token 消耗:草稿预览展示 */
@@ -174,12 +179,13 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
     private var elapsedJob: Job? = null
     private var prefillSent = false
 
-    /** 恢复会话会整份替换 UI 状态;用量是跨阶段的辅助信息,替换时保留已刷到的数据 */
+    /** 恢复会话会整份替换 UI 状态;用量与额度是跨阶段的辅助信息,替换时保留已刷到的数据 */
     private fun setSessionUi(fresh: InterviewUiState) {
         _ui.value = fresh.copy(
             todayUsage = _ui.value.todayUsage,
             monthUsage = _ui.value.monthUsage,
-            usageByFeature = _ui.value.usageByFeature
+            usageByFeature = _ui.value.usageByFeature,
+            todayQuota = _ui.value.todayQuota
         )
     }
 
@@ -492,6 +498,10 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
         }, { e ->
             val error = e.planServerError()
             when {
+                error?.code == "AI_QUOTA_EXCEEDED" -> {
+                    resetGenerationProgress()
+                    _ui.update { it.copy(quotaExhausted = true) }
+                }
                 e is HttpException && (e.code() == 404 || e.code() == 405) ->
                     legacyGenerate(briefHash, allowShortfall)
                 error?.code == "PLAN_BRIEF_CHANGED" -> {
@@ -719,7 +729,9 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
             refreshUsage()
         }, { e ->
             val serverError = e.planServerError()
-            if (serverError?.code == "LOCKED_ITEMS_CONFLICT") {
+            if (serverError?.isQuotaExhausted() == true) {
+                _ui.update { it.copy(sending = false, quotaExhausted = true) }
+            } else if (serverError?.code == "LOCKED_ITEMS_CONFLICT") {
                 // 锁定冲突不是「没算好」:列出冲突日,让考生先去解锁再试
                 _ui.update {
                     it.copy(sending = false,
@@ -806,11 +818,14 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissUsageSheet() { _ui.update { it.copy(showUsageSheet = false) } }
 
+    fun dismissQuotaDialog() { _ui.update { it.copy(quotaExhausted = false) } }
+
     /** 今日/本月用量是辅助信息:失败静默,不影响对话 */
     private suspend fun refreshUsage() {
         val usage = runCatching { ApiClient.api().getAiUsage(deviceUtcOffsetMinutes()) }.getOrNull() ?: return
         _ui.update {
-            it.copy(todayUsage = usage.today, monthUsage = usage.month, usageByFeature = usage.byFeature)
+            it.copy(todayUsage = usage.today, monthUsage = usage.month, usageByFeature = usage.byFeature,
+                todayQuota = usage.quota)
         }
     }
 
@@ -834,7 +849,11 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
             persist()
             refreshUsage()
         }, { e ->
-            _ui.update { it.copy(sending = false, error = "AI 这次没回上话(${e.userMessage()})，点重试继续") }
+            if (e.planServerError()?.isQuotaExhausted() == true) {
+                _ui.update { it.copy(sending = false, quotaExhausted = true) }
+            } else {
+                _ui.update { it.copy(sending = false, error = "AI 这次没回上话(${e.userMessage()})，点重试继续") }
+            }
             // 失败也要落盘：下次进来是接着这轮重试，而不是从头再答一遍
             persist()
         })

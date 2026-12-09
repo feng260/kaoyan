@@ -10,6 +10,7 @@ import type { AiPlanningInput } from './aiGenerator'
 import { EventEmitter } from 'node:events'
 import { WsHub } from '../../shared/ws/Hub'
 import type WebSocket from 'ws'
+import { runWithAiUsage } from '../../shared/llm/usage'
 
 /**
  * 本机没有 Docker,不方便起真实 MySQL,所以用内存假库跑服务层测试:
@@ -2150,4 +2151,28 @@ test('checkup 汇总本周完成、上周专注与未来负荷', async () => {
   assert.equal(summary.next7dPlannedMinutes, 300)
   assert.equal(summary.overloadedDays.length, 1)
   assert.match(summary.suggestion, /去调整一下。$/)
+})
+
+test('parseTimetable appends a BYOK hint when the user model rejects the image', async () => {
+  const fake = createFakeDb()
+  const service = createPlanningService(fake.db, {
+    configured: () => true,
+    generate: async () => { throw new Error('AI should not be called') },
+    parseTimetable: async () => { throw new Error('400 invalid image_url') },
+  })
+  const byok = {
+    baseUrl: 'https://user.example.com/v1', apiKey: 'sk-user-key', model: 'user-model',
+    timeoutMs: 5_000, maxTokens: 256, source: 'byok' as const,
+  }
+
+  await assert.rejects(
+    () => runWithAiUsage(USER, () => service.parseTimetable(USER, { image: 'data:image/png;base64,xx' }), {
+      llm: byok, flush: async () => {},
+    }),
+    (error: any) => error.status === 502 && error.code === 'TIMETABLE_PARSE_FAILED'
+      && error.message.startsWith('课表识别失败:400 invalid image_url')
+      && error.message.endsWith('。你的模型可能不支持图片识别，可切回日拱模型或更换模型'),
+  )
+  // 失败请求不得把半份课表写进档案
+  assert.equal(fake.state.profiles.length, 0)
 })

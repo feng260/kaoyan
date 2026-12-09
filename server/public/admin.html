@@ -80,10 +80,25 @@
         <tbody id="usageUserRows"></tbody>
       </table>
       <h3 style="font-size:14px;margin:0 0 10px">按功能</h3>
-      <table>
+      <table style="margin-bottom:24px">
         <thead><tr><th>功能</th><th>总 tokens</th><th>prompt / completion</th><th>调用次数</th></tr></thead>
         <tbody id="usageFeatureRows"></tbody>
       </table>
+      <h3 style="font-size:14px;margin:0 0 10px">按来源</h3>
+      <table id="usage-by-source" style="margin-bottom:12px">
+        <thead><tr><th>来源</th><th>Tokens</th><th>调用次数</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted" style="font-size:12px;margin-bottom:24px">自带 Key 用户数：<span id="usage-byok-users">0</span></p>
+      <h3 style="font-size:14px;margin:0 0 10px">手动调整额度</h3>
+      <p class="muted" style="font-size:12px;margin-bottom:10px">按用户名给备考者发放或扣减 AI 额度，单位 token，负数扣减；余额不会被扣成负数。</p>
+      <div class="row">
+        <input id="quota-username" placeholder="用户名" style="width:180px" />
+        <input id="quota-delta" type="number" placeholder="增减 token（负数扣减）" style="width:220px" />
+        <input id="quota-note" placeholder="备注" maxlength="64" style="width:260px" />
+        <button id="quota-submit">提交</button>
+      </div>
+      <p id="quota-result" class="muted" style="font-size:12px"></p>
     </section>
 
     <section id="tab-releases" style="display:none">
@@ -214,7 +229,31 @@ async function loadUsage(days = usageDays) {
     <td class="muted">${fmtNum(r.promptTokens)} / ${fmtNum(r.completionTokens)}</td>
     <td>${fmtNum(r.calls)}</td>
   </tr>`).join('') || '<tr><td colspan="4" class="muted">暂无用量</td></tr>'
+  renderBySource(u)
 }
+
+function renderBySource(usage) {
+  $('#usage-by-source tbody').innerHTML = (usage.bySource || []).map(r => `<tr>
+    <td><b>${r.source === 'byok' ? '用户自带 Key' : '站长模型'}</b> <span class="muted">${esc(r.source)}</span></td>
+    <td>${fmtNum(r.totalTokens)}</td>
+    <td>${fmtNum(r.calls)}</td>
+  </tr>`).join('') || '<tr><td colspan="3" class="muted">暂无用量</td></tr>'
+  $('#usage-byok-users').textContent = usage.byokUsers ?? 0
+}
+
+$('#quota-submit').addEventListener('click', async () => {
+  const username = $('#quota-username').value.trim()
+  const delta = Number($('#quota-delta').value)
+  const note = $('#quota-note').value.trim()
+  const result = $('#quota-result')
+  result.textContent = ''
+  try {
+    const res = await api('/admin/quota', { method: 'POST', body: JSON.stringify({ username, delta, note }) })
+    result.textContent = `已调整,当前余额 ${fmtNum(res.balance)}`
+  } catch (err) {
+    result.textContent = `失败:${err.message}`
+  }
+})
 
 // ---- 版本 ----
 async function loadReleases() {

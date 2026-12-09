@@ -87,6 +87,17 @@ export const env = {
       maxTokens: Number(pick(process.env.LLM_VISION_MAX_TOKENS, process.env.LLM_MAX_TOKENS) || 4096),
     },
   },
+  // AI 额度与自带 Key(BYOK)
+  ai: {
+    /** base64(32 字节);空或长度不对 = BYOK 整体关闭,绝不退化成明文存储 */
+    keySecret: process.env.AI_KEY_SECRET ?? '',
+    /** 灰度开关:false 时照常发额度与扣减,但不拦截 */
+    quotaEnabled: (process.env.AI_QUOTA_ENABLED ?? 'false') === 'true',
+    welcomeTokens: positiveNumber(process.env.AI_WELCOME_TOKENS, 3_000_000),
+    checkinTokens: positiveNumber(process.env.AI_CHECKIN_TOKENS, 500_000),
+    quotaCap: positiveNumber(process.env.AI_QUOTA_CAP, 5_000_000),
+    checkinMinIntervalHours: positiveNumber(process.env.AI_CHECKIN_MIN_INTERVAL_HOURS, 20),
+  },
 }
 
 export const smtpConfigured = (): boolean => env.smtp.host !== '' && env.smtp.user !== ''
@@ -95,3 +106,13 @@ export const adminConfigured = (): boolean => env.adminToken !== ''
 export const llmConfigured = (): boolean => env.llm.apiKey !== ''
 /** 课表图片识别所需的视觉模型是否已配置 */
 export const visionConfigured = (): boolean => env.llm.vision.apiKey !== '' && env.llm.vision.model !== ''
+/** 自带 Key 的加密密钥是否可用(base64 解码后必须正好 32 字节) */
+export function byokConfigured(): boolean {
+  const raw = env.ai.keySecret
+  if (!raw) return false
+  try {
+    return Buffer.from(raw, 'base64').length === 32
+  } catch {
+    return false
+  }
+}

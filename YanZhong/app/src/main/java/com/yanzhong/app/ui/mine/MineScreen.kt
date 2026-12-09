@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,7 @@ import com.yanzhong.app.data.prefs.ThemeMode
 import com.yanzhong.app.data.remote.UpdateCenter
 import com.yanzhong.app.data.remote.UpdateCheckResult
 import com.yanzhong.app.data.stats.LearningProfile
+import com.yanzhong.app.ui.ai.AiQuotaFormat
 import com.yanzhong.app.ui.guide.GuideAnchor
 import com.yanzhong.app.ui.guide.GuideAnchors
 import com.yanzhong.app.ui.guide.LocalGuideController
@@ -106,6 +108,7 @@ internal fun shouldShowLearningProfile(profile: LearningProfile): Boolean = prof
 fun MineScreen(padding: PaddingValues, navController: NavHostController) {
     val vm: MineViewModel = viewModel()
     val state by vm.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshAiConfig() }
     val context = LocalContext.current
     val app = remember { context.applicationContext as YanZhongApp }
     val guideController = LocalGuideController.current
@@ -193,6 +196,15 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                                 icon = AppIcons.Target,
                                 onClick = {
                                     navController.navigate(Routes.planSetup()) { launchSingleTop = true }
+                                }
+                            )
+                            RowDivider()
+                            ListRow(
+                                title = "AI 设置",
+                                subtitle = AiQuotaFormat.entrySubtitle(state.aiConfig),
+                                icon = AppIcons.Sparkles,
+                                onClick = {
+                                    navController.navigate(Routes.AI_SETTINGS) { launchSingleTop = true }
                                 }
                             )
                             RowDivider()

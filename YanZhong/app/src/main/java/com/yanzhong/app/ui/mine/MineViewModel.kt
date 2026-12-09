@@ -8,12 +8,14 @@ import com.yanzhong.app.data.db.SubjectEntity
 import com.yanzhong.app.data.local.LocalDataWiper
 import com.yanzhong.app.data.prefs.AppSettings
 import com.yanzhong.app.data.prefs.PomodoroPlan
+import com.yanzhong.app.data.remote.AiConfigResp
 import com.yanzhong.app.data.remote.ApiClient
 import com.yanzhong.app.data.remote.DeleteAccountReq
 import com.yanzhong.app.data.remote.TokenStore
 import com.yanzhong.app.data.remote.refreshIdentity
 import com.yanzhong.app.data.stats.LearningProfile
 import com.yanzhong.app.data.stats.buildLearningProfile
+import com.yanzhong.app.ui.plan.deviceUtcOffsetMinutes
 import com.yanzhong.app.util.TimeUtils
 import java.time.Instant
 import java.time.LocalDate
@@ -21,6 +23,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -51,7 +54,9 @@ data class MineUiState(
     val learningProfile: LearningProfile = LearningProfile(),
     val account: AccountState = AccountState.Loading,
     val identity: TokenStore.IdentityCache = TokenStore.IdentityCache(),
-    val today: LocalDate = LocalDate.now()
+    val today: LocalDate = LocalDate.now(),
+    /** AI 设置摘要(余额/签到/模式);还没拉到或旧服务端没有该接口时为 null */
+    val aiConfig: AiConfigResp? = null,
 )
 
 class MineViewModel(app: Application) : AndroidViewModel(app) {
@@ -97,8 +102,19 @@ class MineViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    val uiState: StateFlow<MineUiState> = combine(contentState, dayKey) { state, today ->
-        state.copy(today = today)
+    /** 拉取失败静默:保留上次成功的数据,不因为一个辅助信息打扰用户 */
+    private val aiConfig = MutableStateFlow<AiConfigResp?>(null)
+
+    fun refreshAiConfig() {
+        viewModelScope.launch {
+            // 只在拿到新值时才覆盖:后来的失败不能把已显示好的副标题打回静态文案
+            val next = runCatching { ApiClient.api().getAiConfig(deviceUtcOffsetMinutes()) }.getOrNull()
+            if (next != null) aiConfig.value = next
+        }
+    }
+
+    val uiState: StateFlow<MineUiState> = combine(contentState, dayKey, aiConfig) { state, today, ai ->
+        state.copy(today = today, aiConfig = ai)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MineUiState())
 
     init {

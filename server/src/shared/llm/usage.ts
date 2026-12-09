@@ -8,6 +8,8 @@ export type LlmUsageEvent = {
   completionTokens: number
   totalTokens: number
   estimated: boolean
+  /** owner = 站长模型(扣额度);byok = 用户自付(不扣) */
+  source: 'owner' | 'byok'
 }
 
 export type UsageSummary = {
@@ -23,7 +25,17 @@ export type RunWithAiUsageOptions = {
   flush?: (userGuid: string, events: LlmUsageEvent[]) => Promise<void>
 }
 
-type Store = { events: LlmUsageEvent[] }
+/** 本次请求实际使用的模型配置;由 aiAccessGate 解析后经 aiUsageMeter 传入 */
+export type ResolvedLlmConfig = {
+  baseUrl: string
+  apiKey: string
+  model: string
+  timeoutMs: number
+  maxTokens: number
+  source: 'owner' | 'byok'
+}
+
+type Store = { events: LlmUsageEvent[]; llm?: ResolvedLlmConfig }
 const storage = new AsyncLocalStorage<Store>()
 
 /** CJK 字符按 0.6、其余按 0.3 粗略估算;厂商不返回 usage 时兜底 */
@@ -85,6 +97,11 @@ export function recordLlmUsage(event: LlmUsageEvent): void {
   storage.getStore()?.events.push(event)
 }
 
+/** 当前请求的模型配置;无上下文(脚本/单测/老路径)返回 null,调用方回退全局 env.llm */
+export function currentLlmConfig(): ResolvedLlmConfig | null {
+  return storage.getStore()?.llm ?? null
+}
+
 export function currentUsageSummary(): UsageSummary | null {
   const store = storage.getStore()
   return store && store.events.length > 0 ? summarizeUsage(store.events) : null
@@ -103,9 +120,9 @@ async function flushToDb(userGuid: string, events: LlmUsageEvent[]): Promise<voi
 export async function runWithAiUsage<T>(
   userGuid: string,
   fn: () => Promise<T>,
-  options: RunWithAiUsageOptions = {},
+  options: RunWithAiUsageOptions & { llm?: ResolvedLlmConfig } = {},
 ): Promise<T> {
-  const store: Store = { events: [] }
+  const store: Store = { events: [], llm: options.llm }
   try {
     return await storage.run(store, fn)
   } finally {

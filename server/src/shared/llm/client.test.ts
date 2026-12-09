@@ -5,6 +5,10 @@ import { runWithAiUsage, type LlmUsageEvent } from './usage'
 process.env.LLM_API_KEY = 'test-key'
 process.env.LLM_BASE_URL = 'https://fake.local'
 process.env.LLM_MODEL = 'fake-model'
+// 视觉模型单独一套地址/密钥,验证 owner 上下文不会吞掉 LLM_VISION_*
+process.env.LLM_VISION_API_KEY = 'vision-key'
+process.env.LLM_VISION_BASE_URL = 'https://vision.local'
+process.env.LLM_VISION_MODEL = 'vision-model'
 process.env.DATABASE_URL ??= 'mysql://test:test@127.0.0.1:3306/test'
 process.env.JWT_SECRET ??= 'test-secret'
 
@@ -112,5 +116,143 @@ test('图片消息估算:每张按 1000 tokens', async () => {
     assert.equal(captured[0].estimated, true)
   } finally {
     restore()
+  }
+})
+
+test('上下文带 BYOK 配置:请求打到用户的地址并带用户的 Key', async () => {
+  const { chatComplete } = await loadClient()
+  const calls: Array<{ url: string; auth: string; model: string }> = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (url: any, init: any) => {
+    calls.push({
+      url: String(url),
+      auth: init.headers.Authorization,
+      model: JSON.parse(init.body).model,
+    })
+    return new Response(JSON.stringify(reply('好', { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 })), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+  let captured: LlmUsageEvent[] = []
+  try {
+    const text = await runWithAiUsage('u1', () => chatComplete({
+      feature: 'interview',
+      messages: [{ role: 'user', content: 'hi' }],
+    }), {
+      llm: {
+        baseUrl: 'https://user.example.com/v1', apiKey: 'sk-user-key', model: 'user-model',
+        timeoutMs: 5_000, maxTokens: 256, source: 'byok',
+      },
+      flush: async (_guid, events) => { captured = events },
+    })
+    assert.equal(text, '好')
+    assert.equal(calls[0].url, 'https://user.example.com/v1/chat/completions')
+    assert.equal(calls[0].auth, 'Bearer sk-user-key')
+    assert.equal(calls[0].model, 'user-model')
+    assert.equal(captured[0].source, 'byok')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('BYOK 上下文里 vision 请求同样走用户的配置', async () => {
+  const { chatComplete } = await loadClient()
+  const calls: string[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (url: any) => {
+    calls.push(String(url))
+    return new Response(JSON.stringify(reply('ok')), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof fetch
+  try {
+    await runWithAiUsage('u1', () => chatComplete({
+      feature: 'timetable_ocr', vision: true,
+      messages: [{ role: 'user', content: 'x' }],
+    }), {
+      llm: {
+        baseUrl: 'https://user.example.com/v1', apiKey: 'sk-user-key', model: 'user-model',
+        timeoutMs: 5_000, maxTokens: 256, source: 'byok',
+      },
+      flush: async () => {},
+    })
+    assert.equal(calls[0], 'https://user.example.com/v1/chat/completions')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('无上下文时回退全局 env.llm,行为不变', async () => {
+  const { chatComplete } = await loadClient()
+  const calls: string[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (url: any) => {
+    calls.push(String(url))
+    return new Response(JSON.stringify(reply('ok')), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof fetch
+  try {
+    await chatComplete({ feature: 'interview', messages: [{ role: 'user', content: 'hi' }] })
+    assert.equal(calls[0], 'https://fake.local/chat/completions')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('请求禁止跟随重定向:BYOK 地址 3xx 不得把调用带去别处', async () => {
+  const { chatComplete } = await loadClient()
+  const inits: any[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (_url: any, init: any) => {
+    inits.push(init)
+    return new Response(JSON.stringify(reply('好')), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof fetch
+  try {
+    await runWithAiUsage('u1', () => chatComplete({
+      feature: 'interview',
+      messages: [{ role: 'user', content: 'hi' }],
+    }), {
+      llm: {
+        baseUrl: 'https://user.example.com/v1', apiKey: 'sk-user-key', model: 'user-model',
+        timeoutMs: 5_000, maxTokens: 256, source: 'byok',
+      },
+      flush: async () => {},
+    })
+    assert.equal(inits.length, 1)
+    assert.equal(inits[0].redirect, 'error')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('owner 上下文不吞掉 LLM_VISION_*:vision 请求走 env.llm.vision', async () => {
+  const { chatComplete } = await loadClient()
+  const calls: Array<{ url: string; auth: string; model: string }> = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (url: any, init: any) => {
+    calls.push({
+      url: String(url),
+      auth: init.headers.Authorization,
+      model: JSON.parse(init.body).model,
+    })
+    return new Response(JSON.stringify(reply('好', { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 })), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+  let captured: LlmUsageEvent[] = []
+  try {
+    await runWithAiUsage('u1', () => chatComplete({
+      feature: 'timetable_ocr', vision: true,
+      messages: [{ role: 'user', content: 'x' }],
+    }), {
+      llm: {
+        baseUrl: 'https://owner-main.local/v1', apiKey: 'sk-owner-key', model: 'owner-model',
+        timeoutMs: 5_000, maxTokens: 256, source: 'owner',
+      },
+      flush: async (_guid, events) => { captured = events },
+    })
+    assert.equal(calls[0].url, 'https://vision.local/chat/completions')
+    assert.equal(calls[0].auth, 'Bearer vision-key')
+    assert.equal(calls[0].model, 'vision-model')
+    assert.equal(captured[0].source, 'owner')
+  } finally {
+    globalThis.fetch = original
   }
 })

@@ -113,6 +113,40 @@ test('成本单价为 0 时不展示成本', () => {
   assert.equal(estimateCostCny([row()], 0, 0), null)
 })
 
+/** 带来源的计量行:promptTokens 与 totalTokens 同步,便于成本断言 */
+const sourceRow = (source: string, totalTokens: number, userGuid = 'u1'): UsageCountRow => ({
+  userGuid, feature: 'interview', promptTokens: totalTokens, completionTokens: 0,
+  totalTokens, estimated: false, source,
+})
+
+test('管理端按来源分组:站长模型与用户自付分开', () => {
+  const usage = buildAdminUsage({
+    rows: [sourceRow('owner', 100), sourceRow('owner', 50), sourceRow('byok', 900, 'u2')],
+    users: [{ guid: 'u1', username: 'a' }, { guid: 'u2', username: 'b' }],
+    days: 30,
+    now: new Date('2026-12-09T00:00:00Z'),
+    priceInPer1M: 0,
+    priceOutPer1M: 0,
+  })
+  assert.deepEqual(usage.bySource, [
+    { source: 'byok', totalTokens: 900, calls: 1 },
+    { source: 'owner', totalTokens: 150, calls: 2 },
+  ])
+  assert.equal(usage.byokUsers, 1)
+})
+
+test('成本估算只算站长模型部分', () => {
+  const usage = buildAdminUsage({
+    rows: [sourceRow('owner', 1_000_000), sourceRow('byok', 1_000_000, 'u2')],
+    users: [],
+    days: 30,
+    now: new Date('2026-12-09T00:00:00Z'),
+    priceInPer1M: 2,
+    priceOutPer1M: 0,
+  })
+  assert.equal(usage.estimatedCostCny, 2)
+})
+
 test('汇总行:计数与估算次数', () => {
   assert.deepEqual(summarizeRows([row(), row({ estimated: true })]), {
     promptTokens: 20,

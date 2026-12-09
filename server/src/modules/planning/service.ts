@@ -1,6 +1,7 @@
 import { prisma } from '../../shared/prisma'
-import { runWithAiUsage } from '../../shared/llm/usage'
+import { runWithAiUsage, currentLlmConfig, type ResolvedLlmConfig } from '../../shared/llm/usage'
 import { ApiError } from '../../middlewares/error'
+import { createQuotaFlush } from '../../middlewares/aiUsage'
 import { env, llmConfigured, visionConfigured } from '../../config/env'
 import { addDays, dayStart, diffDays, profileInputSchema, MIN_DAILY_MINUTES, MAX_DAILY_MINUTES, type ProfileInput } from './schemas'
 import type { GeneratedPlan, GeneratedStage } from './generator'
@@ -1569,6 +1570,7 @@ export function createPlanningService(
      */
     async startGeneration(
       userGuid: string, onUpdate?: (job: PlanGenerationJob) => void, options: GenerateOptions = {},
+      llm?: ResolvedLlmConfig,
     ): Promise<{ jobId: string; job: PlanGenerationJob }> {
       const running = generationJobs.runningFor(userGuid)
       if (running) return { jobId: running.id, job: running }
@@ -1601,6 +1603,8 @@ export function createPlanningService(
           }
         }
       }, {
+        llm,
+        flush: createQuotaFlush(),
         // 最终状态与 usage 同一次推送:客户端收到 done/failed 时已经能展示消耗
         onFinish: summary => {
           if (finalPatch) push({ ...finalPatch, usage: summary })
@@ -1704,7 +1708,9 @@ export function createPlanningService(
      * 已存在档案时顺手并进 briefJson,这样在面谈阶段补传课表也能立刻生效。
      */
     async parseTimetable(userGuid: string, input: TimetableImage): Promise<TimetableResult> {
-      if (!ai.parseTimetable || !visionConfigured()) {
+      // 自带 Key 的请求由会话配置决定视觉模型;owner 模式才看站长是否配置了 LLM_VISION_*
+      const cfg = currentLlmConfig()
+      if (!ai.parseTimetable || !(cfg?.source === 'byok' || visionConfigured())) {
         throw new ApiError(503, 'AI_VISION_NOT_CONFIGURED', '尚未配置视觉模型,暂时无法识别课表图片,请手动填写固定占用')
       }
 
@@ -1714,7 +1720,11 @@ export function createPlanningService(
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         console.warn(`[planning] 课表识别失败:${reason}`)
-        throw new ApiError(502, 'TIMETABLE_PARSE_FAILED', `课表识别失败:${reason}`)
+        // 用户自己的模型多半没开多模态:失败时给出可操作的出路,而不是让人反复传图
+        const byokHint = currentLlmConfig()?.source === 'byok'
+          ? '。你的模型可能不支持图片识别，可切回日拱模型或更换模型'
+          : ''
+        throw new ApiError(502, 'TIMETABLE_PARSE_FAILED', `课表识别失败:${reason}${byokHint}`)
       }
 
       const profileRow = await db.userProfile.findUnique({ where: { userGuid } })

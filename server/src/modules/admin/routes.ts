@@ -14,6 +14,7 @@ import { runningGenerationCount } from '../planning/service'
  * - DELETE /admin/users/:guid     删除用户(级联清理其全部数据)
  * - GET    /admin/releases        版本发布列表
  * - DELETE /admin/releases/:code  删除版本(DB + APK 文件)
+ * - POST   /admin/quota           手动增减用户 AI 额度(按 guid 或 username)
  * 界面:GET /admin(server/public/admin.html 单文件后台)
  */
 const router = new Router({ prefix: '/api/v1/admin' })
@@ -123,6 +124,24 @@ router.delete('/releases/:code', async ctx => {
   const file = path.resolve(process.cwd(), 'releases', release.fileName)
   if (fs.existsSync(file)) fs.rmSync(file)
   ctx.status = 204
+})
+
+/**
+ * 手动增减额度:补偿用户与后续收费发放用。
+ * delta 为正发放、为负扣减;余额不会被扣成负数。
+ */
+router.post('/quota', async ctx => {
+  const body = (ctx.request.body ?? {}) as { userGuid?: string; username?: string; delta?: number; note?: string }
+  const { aiService } = await import('../ai/service')
+  const user = body.userGuid
+    ? await prisma.user.findUnique({ where: { guid: body.userGuid }, select: { guid: true } })
+    : body.username
+      ? await prisma.user.findUnique({ where: { username: body.username }, select: { guid: true } })
+      : null
+  if (!user) throw new ApiError(404, 'USER_NOT_FOUND', '用户不存在')
+  const note = body.note ? String(body.note).slice(0, 64) : null
+  const balance = await aiService.adjustQuota(user.guid, Number(body.delta), note)
+  ctx.body = { userGuid: user.guid, balance, serverTime: Date.now() }
 })
 
 export default router
