@@ -51,7 +51,20 @@ export type GeneratedStage = {
 }
 
 /** 一个周变体 = 一周的任务序列(weekday 1-7),由细化轮产出,展开层按周轮换铺满阶段 */
-export type AiWeekTask = { weekday: number; subject: string; title: string; minutes: number }
+export type AiWeekTask = {
+  weekday: number
+  subject: string
+  title: string
+  minutes: number
+  /** 细化轮解析出的章节归属（仅内容包科目）；解析失败为 undefined */
+  chapterId?: string
+  chapterTitle?: string
+  chapterKind?: 'learn' | 'practice' | 'review'
+  /** 已掌握章节的回顾任务 */
+  mastered?: boolean
+  /** 模型写了但本周没有排的章节 id（漂移标记，供指标与修复使用） */
+  rawChapter?: string
+}
 export type AiWeekVariant = AiWeekTask[]
 
 export type GeneratedItem = {
@@ -66,6 +79,11 @@ export type GeneratedItem = {
   slot?: string
   /** 建议开始时刻 HH:mm;客户端按它排序并在任务卡上展示 */
   startTime?: string
+  /** 任务所属章节（章节 id / 展示名 / 轮次）；无内容包或旧计划为空 */
+  chapterId?: string
+  chapterTitle?: string
+  chapterKind?: 'learn' | 'practice' | 'review'
+  mastered?: boolean
 }
 
 export type GeneratedPlan = {

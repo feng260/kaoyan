@@ -259,7 +259,9 @@ data class PlanItemDto(
     /** 服务端编译出的开始时刻 HH:mm,客户端据此按时间轴展示与排序 */
     val startTime: String? = null,
     /** 锁定项不参与 AI 调整与自动重排;手工编辑仍可解锁后修改 */
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    /** 「章节名 · 轮次」小字标签；旧计划/无内容包时为 null */
+    val chapter: String? = null
 )
 
 @Serializable
@@ -523,6 +525,10 @@ data class PlanBudgetDto(
     val warnings: List<String> = emptyList()
 )
 
+/** 口径确认页的章节选项：章节 id 与展示名 */
+@Serializable
+data class ChapterOptionDto(val id: String = "", val title: String = "")
+
 /** brief 里附带的档案摘要,确认页用来显示目标与考期 */
 @Serializable
 data class BriefProfileDto(
@@ -544,6 +550,8 @@ data class PlanBriefResp(
     val budget: PlanBudgetDto = PlanBudgetDto(),
     val capacityByWeekday: List<WeekdayCapacityDto> = emptyList(),
     val warnings: List<String> = emptyList(),
+    /** 口径确认页的章节选项：按科目名给出（开关关闭或科目无内容包时为空） */
+    val chapterOptions: Map<String, List<ChapterOptionDto>> = emptyMap(),
     val serverTime: Long = 0
 )
 
@@ -636,7 +644,8 @@ data class BriefSubjectPatch(
     val milestoneMinutes: Int? = null,
     val estimated: Boolean? = null,
     val scope: String? = null,
-    val progress: String? = null
+    val progress: String? = null,
+    val masteredChapters: List<String>? = null
 )
 
 @Serializable
@@ -785,7 +794,9 @@ data class BriefSubjectDto(
     val remainingMinutes: Int = 0, val milestone: String = "",
     val milestoneDate: String = "", val milestoneMinutes: Int = 0,
     /** true 表示这些逐科细节是 AI 按经验估的，考生可在对话里逐项更正 */
-    val estimated: Boolean = false
+    val estimated: Boolean = false,
+    /** 用户勾选的已掌握章节；与 progress 文字是两个概念，后者的说明见确认页 */
+    val masteredChapters: List<String> = emptyList()
 )
 
 @Serializable

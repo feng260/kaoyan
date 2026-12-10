@@ -18,6 +18,7 @@ import {
   type PlanBrief,
 } from './document'
 import { REVIEW_SUBJECT, budgetView, type PlanBudget, type PlanBudgetView } from './planBudget'
+import type { SyllabusPlan, SyllabusUnit } from './knowledge/syllabus'
 
 /**
  * PlanSpec —— 计划的可检查、可复算中间产物。
@@ -64,6 +65,13 @@ export type SpecTask = {
   subject: string
   title: string
   minutes: number
+  /** 章节归属（仅内容包科目）；由细化轮解析或兜底合成写入 */
+  chapterId?: string
+  chapterTitle?: string
+  chapterKind?: 'learn' | 'practice' | 'review'
+  mastered?: boolean
+  /** 模型引用了一个本周没有排的章节（漂移标记，只用于指标） */
+  rawChapter?: string
 }
 
 export type SpecWeek = {
@@ -101,6 +109,8 @@ export type PlanSpec = {
   brief: PlanBrief
   /** 预算版计划的硬约束;旧行为(无剩余任务)为 null */
   budget: PlanBudgetView | null
+  /** 章节排期（P1 起）；旧计划/开关关闭时为 null */
+  syllabus?: SyllabusPlan | null
   /** 每天允许生成的上限(净空闲 × 85%);无预算时为空对象 */
   dayCaps: Record<string, number>
   subjects: SpecSubject[]
@@ -121,6 +131,8 @@ export type BuildPlanSpecInput = {
   stages: GeneratedStage[]
   /** 有确认剩余任务时按预算生成,不再把空闲填满 */
   budget?: PlanBudget | null
+  /** 已算好的章节排期；缺省走旧路径（兜底合成按 playbook topics） */
+  syllabus?: SyllabusPlan | null
 }
 
 const DAY_MS = 24 * 3600_000
@@ -265,17 +277,25 @@ function transformVariant(
       }
     }
     used.add(`${raw.weekday}|${raw.subject}|${title}`)
-    tasks.push({ weekday: raw.weekday, subject: raw.subject, title, minutes })
+    tasks.push({
+      weekday: raw.weekday, subject: raw.subject, title, minutes,
+      ...(raw.chapterId ? {
+        chapterId: raw.chapterId, chapterTitle: raw.chapterTitle,
+        chapterKind: raw.chapterKind, mastered: raw.mastered === true,
+      } : {}),
+      ...(raw.rawChapter ? { rawChapter: raw.rawChapter } : {}),
+    })
   }
   return tasks
 }
 
-/** 没有细化轮产物时的确定性兜底:按科目配额与知识点顺序铺一周,不依赖模型 */
+/** 没有细化轮产物时的确定性兜底：有单元的科目按单元生成任务，其余科目按知识点顺序铺一周 */
 function synthesizeWeek(
   stage: SpecStage,
   subjects: SpecSubject[],
   brief: PlanBrief,
   week: { index: number; startDate: string; endDate: string },
+  weeklyUnits: Map<string, SyllabusUnit[]>,
 ): SpecTask[] {
   const mix = stage.subjectMix
   const pool: string[] = []
@@ -284,6 +304,10 @@ function synthesizeWeek(
     for (let i = 0; i < count; i++) pool.push(item.subject)
   }
   if (pool.length === 0) return []
+  const pending = new Map<string, Array<{ unit: SyllabusUnit; remaining: number }>>()
+  for (const [subject, units] of weeklyUnits) {
+    pending.set(subject, units.map(unit => ({ unit, remaining: unit.minutes })))
+  }
   const tasks: SpecTask[] = []
   let seed = week.index * 3
   const used = new Set<string>()
@@ -297,15 +321,32 @@ function synthesizeWeek(
     const minutes = Math.max(20, Math.min(60, Math.floor(target / count / 5) * 5))
     for (let i = 0; i < count; i++) {
       const subject = pool[(seed + i) % pool.length]
-      const topics = topicsForSubject(subject, stage.phase)
-      const actions = actionsForSubject(subject, stage.phase)
-      const topic = topics.length ? topics[(week.index * 4 + seed + i) % topics.length] : '本周主线'
-      const action = actions.length ? actions[(week.index + i) % actions.length].replace('{topic}', topic) : topic
-      let title = clipTitle(action)
-      const key = `${weekday}|${subject}|${title}`
-      if (used.has(key)) title = clipTitle(`${title} · ${i + 1}`)
-      used.add(`${weekday}|${subject}|${title}`)
-      tasks.push({ weekday, subject, title, minutes })
+      const queue = pending.get(subject)
+      let title: string
+      const chapter: Pick<SpecTask, 'chapterId' | 'chapterTitle' | 'chapterKind' | 'mastered'> = {}
+      if (queue && queue.length > 0) {
+        const head = queue[0]
+        const topics = actionsForSubject(subject, stage.phase)
+        title = topics.length
+          ? topics[(week.index + i) % topics.length].replace('{topic}', head.unit.title)
+          : head.unit.title
+        chapter.chapterId = head.unit.chapterIds[0]
+        chapter.chapterTitle = head.unit.chapterTitles[0]
+        chapter.chapterKind = head.unit.kind
+        chapter.mastered = head.unit.mastered
+        head.remaining -= minutes
+        if (head.remaining < MIN_TASK_MINUTES) queue.shift()
+      } else {
+        const topics = topicsForSubject(subject, stage.phase)
+        const actions = actionsForSubject(subject, stage.phase)
+        const topic = topics.length ? topics[(week.index * 4 + seed + i) % topics.length] : '本周主线'
+        title = actions.length ? actions[(week.index + i) % actions.length].replace('{topic}', topic) : topic
+      }
+      let clipped = clipTitle(title)
+      const key = `${weekday}|${subject}|${clipped}`
+      if (used.has(key)) clipped = clipTitle(`${clipped} · ${i + 1}`)
+      used.add(`${weekday}|${subject}|${clipped}`)
+      tasks.push({ weekday, subject, title: clipped, minutes, ...chapter })
     }
     seed += count
   }
@@ -319,6 +360,7 @@ function buildStageWeeks(
   variants: AiWeekVariant[],
   start: Date,
   end: Date,
+  syllabus: SyllabusPlan | null,
 ): SpecWeek[] {
   const totalDays = diffDays(end, start) + 1
   const weekCount = Math.max(1, Math.ceil(totalDays / 7))
@@ -327,12 +369,19 @@ function buildStageWeeks(
   for (let index = 0; index < weekCount; index++) {
     const weekStart = iso(addDays(start, index * 7))
     const weekEnd = iso(addDays(start, Math.min(index * 7 + 6, totalDays - 1)))
+    const weeklyUnits = new Map<string, SyllabusUnit[]>()
+    if (syllabus) {
+      for (const entry of syllabus.subjects) {
+        const units = (entry.units ?? []).filter(unit => unit.weekStart === weekStart)
+        if (units.length) weeklyUnits.set(entry.subject, units)
+      }
+    }
     const target = weekTarget(brief, weekStart, weekEnd, stage.phase)
     const cycle = variants.length ? Math.floor(index / variants.length) : 0
     const variant = variants.length ? variants[index % variants.length] : []
     let tasks = variant.length ? transformVariant(variant, cycle, stage, subjects, used) : []
     if (tasks.length === 0) {
-      tasks = synthesizeWeek(stage, subjects, brief, { index, startDate: weekStart, endDate: weekEnd })
+      tasks = synthesizeWeek(stage, subjects, brief, { index, startDate: weekStart, endDate: weekEnd }, weeklyUnits)
     }
     const phaseFocus = playbookForSubject(stage.subjectMix[0]?.subject ?? '').phases[stage.phase].focus
     weeks.push({
@@ -430,7 +479,7 @@ export function buildPlanSpec(input: BuildPlanSpecInput): PlanSpec {
       subjectMix: subjectMixFor(subjects, phase),
       weeks: [],
     }
-    specStage.weeks = buildStageWeeks(specStage, subjects, input.brief, stage.weekVariants ?? [], stage.startDate, stage.endDate)
+    specStage.weeks = buildStageWeeks(specStage, subjects, input.brief, stage.weekVariants ?? [], stage.startDate, stage.endDate, input.syllabus ?? null)
     return specStage
   })
   if (input.budget) applyBudgetCaps(stages, subjects, input.budget)
@@ -442,6 +491,7 @@ export function buildPlanSpec(input: BuildPlanSpecInput): PlanSpec {
     examDate: iso(input.examDate),
     brief: input.brief,
     budget: input.budget ? budgetView(input.budget) : null,
+    syllabus: input.syllabus ?? null,
     dayCaps: input.budget ? Object.fromEntries(input.budget.dayCap) : {},
     subjects,
     stages,
@@ -539,6 +589,10 @@ function compileDay(
       sortOrder: 0,
       slot: slotName(startMinutes),
       startTime: formatMinutes(startMinutes),
+      ...(task.chapterId ? {
+        chapterId: task.chapterId, chapterTitle: task.chapterTitle,
+        chapterKind: task.chapterKind, mastered: task.mastered === true,
+      } : {}),
     })
   }
   // 选窗口的顺序按任务时长,展示顺序按钟表时间
@@ -584,6 +638,7 @@ export type SpecIssueCode =
   | 'TOTAL_OVER_BUDGET'
   | 'WEEK_PATTERN'
   | 'SYLLABUS_THIN'
+  | 'CHAPTER_MISSING'
   | 'MILESTONE_GAP'
 
 export type SpecIssue = {
@@ -706,6 +761,29 @@ export function verifyPlanSpec(spec: PlanSpec, plan: GeneratedPlan): SpecVerific
         issues.push({ code: 'WEEK_PATTERN', severity: 'warn', stageIndex, weekIndex, message: `阶段「${stage.name}」第 ${weekIndex + 1} 周与第 ${first + 1} 周任务完全相同`, hint: '把这一周的任务换成下一轮知识点,标题加「二刷/三刷」并提高难度' })
       }
     })
+    // 章节覆盖：本周排了单元的章节，周内至少要有一条任务引用
+    if (spec.syllabus) {
+      for (const week of stage.weeks) {
+        const weekItems = plan.items.filter(item => {
+          if (item.stageOrder !== stage.sortOrder) return false
+          const day = dateOf(item.planDate)
+          return day >= week.startDate && day <= week.endDate
+        })
+        for (const entry of spec.syllabus.subjects) {
+          const units = (entry.units ?? []).filter(unit => unit.weekStart === week.startDate)
+          if (!units.length) continue
+          const covered = new Set(weekItems.map(item => item.chapterId).filter(Boolean))
+          for (const unit of units) {
+            if (unit.chapterIds.some(chapterId => covered.has(chapterId))) continue
+            issues.push({
+              code: 'CHAPTER_MISSING', severity: 'warn', stageIndex, weekIndex: week.index, subject: entry.subject,
+              message: `${week.startDate} 起的一周没有安排「${unit.title}」（${unit.chapterTitles.join(' + ')}）`,
+              hint: `在这一周补一条引用 ${unit.chapterIds[0]} 的任务，标题围绕该章节的验收口径`,
+            })
+          }
+        }
+      }
+    }
   }
 
   // 预算闸:逐科不超上限,总排量不超目标的 105%
@@ -824,6 +902,37 @@ function appendTask(spec: PlanSpec, stageIndex: number, weekIndex: number, subje
   if (!task || week.tasks.some(item => item.weekday === task.weekday && item.subject === task.subject && item.title === task.title)) return false
   week.tasks.push(task)
   return true
+}
+
+/** 补一条"指定单元"的确定性任务：标题沿用该阶段动作模板，章节字段钉死在该单元上 */
+function appendChapterTask(spec: PlanSpec, stageIndex: number, weekIndex: number, subject: string, unit: SyllabusUnit): boolean {
+  const stage = spec.stages[stageIndex]
+  const week = stage?.weeks[weekIndex]
+  if (!stage || !week) return false
+  const days = bestWeekdays(spec, week)
+  const capacities = new Map<number, number>()
+  for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
+    capacities.set(isoWeekday(fromIso(day)), netAvailableMinutes(spec.brief, fromIso(day)))
+  }
+  for (const weekday of days) {
+    const existing = week.tasks.filter(task => task.weekday === weekday).reduce((sum, task) => sum + task.minutes, 0)
+    const room = (capacities.get(weekday) ?? 0) - existing
+    if (room < MIN_TASK_MINUTES) continue
+    const minutes = Math.min(45, Math.floor(room / 5) * 5)
+    if (minutes < MIN_TASK_MINUTES) continue
+    const actions = actionsForSubject(subject, stage.phase)
+    const title = clipTitle(actions.length
+      ? actions[week.tasks.length % actions.length].replace('{topic}', unit.title)
+      : `${unit.title}:复习与自测`)
+    if (week.tasks.some(task => task.weekday === weekday && task.subject === subject && task.title === title)) continue
+    week.tasks.push({
+      weekday, subject, title, minutes,
+      chapterId: unit.chapterIds[0], chapterTitle: unit.chapterTitles[0],
+      chapterKind: unit.kind, mastered: unit.mastered,
+    })
+    return true
+  }
+  return false
 }
 
 /**
@@ -1006,6 +1115,24 @@ export function repairPlanSpec(spec: PlanSpec, verification: SpecVerification): 
     handledStages.add(issue.stageIndex)
   }
   void handledStages
+
+  // 章节漏排：只补缺的单元，不动已覆盖的职责
+  if (next.syllabus) {
+    for (const [stageIndex, stage] of next.stages.entries()) {
+      for (const week of stage.weeks) {
+        const covered = new Set(week.tasks.map(task => task.chapterId).filter(Boolean))
+        for (const entry of next.syllabus.subjects) {
+          const units = (entry.units ?? []).filter(unit => unit.weekStart === week.startDate)
+          for (const unit of units) {
+            if (unit.chapterIds.some(chapterId => covered.has(chapterId))) continue
+            if (!appendChapterTask(next, stageIndex, week.index, entry.subject, unit)) continue
+            addAction(`在 ${stage.name} 第 ${week.index + 1} 周补「${unit.title}」`)
+            unit.chapterIds.forEach(chapterId => covered.add(chapterId))
+          }
+        }
+      }
+    }
+  }
 
   // 里程碑盖不住:截止日之前的每一周都补该科任务
   for (const issue of verification.issues.filter(item => item.code === 'MILESTONE_GAP' && item.subject)) {

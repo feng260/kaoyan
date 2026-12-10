@@ -137,7 +137,8 @@ internal fun formatElapsed(totalSeconds: Int): String {
 internal data class BriefSubjectEdit(
     val remainingMinutes: Int,
     val milestoneDate: String,
-    val estimated: Boolean
+    val estimated: Boolean,
+    val masteredChapters: List<String>
 )
 
 /** 只把真正改过的字段放进 PATCH,避免把未触碰的字段重新写一遍 */
@@ -150,10 +151,11 @@ internal fun briefPatchFromEdits(
         name = subject.name,
         remainingMinutes = edit.remainingMinutes.takeIf { it != subject.remainingMinutes },
         milestoneDate = edit.milestoneDate.takeIf { it != subject.milestoneDate },
-        estimated = edit.estimated.takeIf { it != subject.estimated }
+        estimated = edit.estimated.takeIf { it != subject.estimated },
+        masteredChapters = edit.masteredChapters.takeIf { it.toSet() != subject.masteredChapters.toSet() },
     )
     patch.takeIf {
-        it.remainingMinutes != null || it.milestoneDate != null || it.estimated != null
+        it.remainingMinutes != null || it.milestoneDate != null || it.estimated != null || it.masteredChapters != null
     }
 }
 

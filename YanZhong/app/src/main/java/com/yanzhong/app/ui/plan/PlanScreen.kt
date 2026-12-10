@@ -738,6 +738,15 @@ private fun AgendaTaskRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            item.chapter?.let { chapter ->
+                Text(
+                    chapter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 entry.timeRange?.let { range ->

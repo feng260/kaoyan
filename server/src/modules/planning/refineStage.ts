@@ -1,6 +1,6 @@
 import { chatComplete, extractJson } from '../../shared/llm/client'
 import { dayStart, diffDays } from './schemas'
-import type { AiWeekVariant, GeneratedStage } from './generator'
+import type { AiWeekTask, AiWeekVariant, GeneratedStage } from './generator'
 import type { PlanBrief } from './document'
 import { topicsForSubject, type PlaybookPhase } from './playbooks'
 
@@ -15,6 +15,26 @@ import { topicsForSubject, type PlaybookPhase } from './playbooks'
  * 单个阶段细化失败只让该阶段回退 weeklySlots 模板展开,绝不阻塞整份计划。
  */
 
+export type RefineWeekUnit = {
+  subject: string
+  chapterIds: string[]
+  chapterTitles: string[]
+  title: string
+  kind: 'learn' | 'practice' | 'review'
+  mastered: boolean
+  minutes: number
+}
+
+export type RefineBlockWeek = {
+  startDate: string
+  endDate: string
+  targetMinutes: number
+  units: RefineWeekUnit[]
+}
+
+export type WeekChapterInfo = { title: string; kind: 'learn' | 'practice' | 'review'; mastered: boolean }
+export type WeekChapterSets = Array<Map<string, Map<string, WeekChapterInfo>>>
+
 export type StageRefineInput = {
   stage: GeneratedStage
   brief: PlanBrief
@@ -27,6 +47,10 @@ export type StageRefineInput = {
   subjectMix?: Array<{ subject: string; share: number }>
   /** 阶段所处环节:把该科的知识点序列注入,避免每周原地打转 */
   phase?: PlaybookPhase
+  /** 块模式：本块逐周的章节清单；给出时每个变体与一周 1:1，任务是清单驱动的 */
+  blockWeeks?: RefineBlockWeek[]
+  /** 块模式：逐周、逐科的章节允许集（由 refineBlocks.blockChapterSets 生成） */
+  chapterSets?: WeekChapterSets
   /** 上一轮这一阶段被校验拦下的具体原因 */
   repairHint?: string
 }
@@ -47,12 +71,16 @@ const MAX_TITLE_LENGTH = 64
 const SYSTEM_PROMPT = `你是一位资深的备考任务细化师。给定一个备考阶段、阶段主线与考生的真实课表,把该阶段的每周安排细化为具体的任务序列。
 严格只输出一个 JSON 对象,不要任何解释文字、不要 Markdown 代码块。JSON 结构:
 { "weeks": [
-    [ { "weekday": 1, "subject": "已确认科目名", "title": "具体任务", "minutes": 45 } ],
-    ... 4-8 个周变体,每个变体是完整一周的任务序列
+    [ { "weekday": 1, "subject": "已确认科目名", "title": "具体任务", "minutes": 45, "chapter": "清单里的章节id(仅清单模式)" } ],
+    ...
 ] }
 
 硬性要求:
-1. weeks 给 4-8 个「周变体」;展开时第 1 周用第 1 个变体、第 2 周用第 2 个……变体循环使用,所以相邻变体必须体现递进(入门→加深→换题型→综合),禁止原样重复。
+1. 两种模式:
+   - 给了「逐周章节清单」时: weeks 数量必须等于清单周数, 第 k 个变体就是第 k 周;
+     每条任务必须写 "chapter", 且只能取自该周该科的清单 id; 清单里每个章节至少被一条任务覆盖;
+     已掌握的章节写成回顾/自测(如「快速回顾 + 自测 10 题」), 不得写成系统学习; 没有清单的周不写 chapter;
+   - 没给清单时: weeks 给 4-8 个「周变体」, 相邻变体必须体现递进(入门→加深→换题型→综合), 禁止原样重复。
 2. weekday 用 1-7 表示周一到周日;每天的任务条数匹配考生课表:有几个空闲窗口就排几条(每个窗口至少 1 条),一天通常 3-6 条;没排课的星期允许为空。
 3. 单条任务 30-60 分钟,minutes 取 5 的倍数。
 4. 同一科目准备 6-10 条互不相同的子任务轮换:标题 = "动作 + 对象 + 验收口径"(如「资料分析限时训练:20 题对 15 题」「申论归纳概括:审题与要点定位方法笔记」),禁止"认真复习""夯实基础"这类不可验收的空话。
@@ -67,17 +95,28 @@ function iso(d: Date): string {
 const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
 /** 课表按星期逐行列出:空闲窗口与固定占用同屏,模型才能做到"每个窗口一条任务" */
-function buildUserPrompt(input: StageRefineInput): string {
+export function buildUserPrompt(input: StageRefineInput): string {
   const { stage, brief, confirmedSubjects, weakSubjects, targetType } = input
   const totalDays = diffDays(stage.endDate, stage.startDate) + 1
   const weeks = Math.max(1, Math.ceil(totalDays / 7))
+  // 块模式下区间描述的是「本块」而不是整个阶段:说成整阶段会诱导模型展开变体、与逐周 1:1 打架
+  const blockWeeks = input.blockWeeks?.length ? input.blockWeeks : null
   const lines = [
     `目标类型:${targetType}`,
     `阶段:${stage.name}`,
-    `区间:${iso(stage.startDate)} ~ ${iso(stage.endDate)},共 ${totalDays} 天 ≈ ${weeks} 周(展开时按周循环使用你给出的变体)`,
   ]
+  if (blockWeeks) {
+    const blockStart = new Date(`${blockWeeks[0].startDate}T00:00:00.000Z`)
+    const blockEnd = new Date(`${blockWeeks[blockWeeks.length - 1].endDate}T00:00:00.000Z`)
+    const blockDays = diffDays(blockEnd, blockStart) + 1
+    const blockSpan = Math.max(1, Math.ceil(blockDays / 7))
+    lines.push(`区间:${blockWeeks[0].startDate} ~ ${blockWeeks[blockWeeks.length - 1].endDate},共 ${blockDays} 天 ≈ ${blockSpan} 周(本次只细化这几周,不要展开到整个阶段)`)
+  } else {
+    lines.push(`区间:${iso(stage.startDate)} ~ ${iso(stage.endDate)},共 ${totalDays} 天 ≈ ${weeks} 周(展开时按周循环使用你给出的变体)`)
+  }
   if (stage.strategy) lines.push(`阶段主线(变体递进必须围绕它):${stage.strategy}`)
-  if (stage.milestones?.length) lines.push(`阶段里程碑(靠后的变体要覆盖达成):${stage.milestones.join('；')}`)
+  // 块模式不提里程碑:本块只覆盖阶段的一小段,"靠后的变体覆盖里程碑"会让模型在本块里硬塞远期内容
+  if (!blockWeeks && stage.milestones?.length) lines.push(`阶段里程碑(靠后的变体要覆盖达成):${stage.milestones.join('；')}`)
   lines.push(
     `确认科目(subject 只能用这些,一字不差):${confirmedSubjects.join('、')}`,
     weakSubjects.length ? `薄弱科目(倾斜排课):${weakSubjects.join('、')}` : '',
@@ -110,27 +149,57 @@ function buildUserPrompt(input: StageRefineInput): string {
     const mix = input.subjectMix.map(item => `${item.subject} ${Math.round(item.share * 100)}%`).join('、')
     lines.push(`本阶段各科时间占比参考:${mix};周变体里各科的 minutes 合计应大致符合这个比例。`)
   }
+  if (input.blockWeeks?.length) {
+    lines.push('', `逐周章节清单(共 ${input.blockWeeks.length} 周, 输出 ${input.blockWeeks.length} 个周变体, 第 k 个变体对应第 k 周):`)
+    input.blockWeeks.forEach((week, index) => {
+      const label = `  第 ${index + 1} 周 ${week.startDate}~${week.endDate}(目标约 ${week.targetMinutes} 分钟)`
+      if (week.units.length === 0) {
+        lines.push(`${label}: 无章节清单, 按阶段主线与考生课程表安排`)
+        return
+      }
+      lines.push(label)
+      for (const unit of week.units) {
+        const chapterLabel = unit.chapterIds.join('|')
+        const titleLabel = unit.chapterTitles.join(' + ')
+        const kindLabel = unit.kind === 'learn' ? '学' : unit.kind === 'practice' ? '练' : '复习'
+        const masteredLabel = unit.mastered ? '，已掌握，只排回顾' : ''
+        lines.push(`    - [${chapterLabel}] ${titleLabel}（${kindLabel}${masteredLabel}，约 ${unit.minutes} 分钟）`)
+      }
+    })
+    lines.push('有章节清单的科目：任务标题必须引用本周清单里的章节，禁止写清单外的内容，且每条任务必须写 "chapter": 本周清单里的章节 id；没有清单的科目按阶段主线与考生课表安排，不写 chapter。')
+  }
   if (input.phase) {
+    const withUnits = new Set((input.blockWeeks ?? []).flatMap(week => week.units.map(unit => unit.subject)))
     for (const subject of confirmedSubjects) {
+      if (withUnits.has(subject)) continue
       const topics = topicsForSubject(subject, input.phase)
       if (topics.length) lines.push(`- ${subject} 本阶段知识点推进顺序:${topics.join(' → ')}`)
     }
-    lines.push('周变体要严格按上面的知识点顺序向前推进:第 1 个变体从靠前的知识点开始,最后一个变体覆盖靠后的知识点与阶段里程碑。')
+    if ((input.blockWeeks ?? []).every(week => week.units.length === 0)) {
+      lines.push('周变体要严格按上面的知识点顺序向前推进:第 1 个变体从靠前的知识点开始,最后一个变体覆盖靠后的知识点与阶段里程碑。')
+    }
   }
   if (input.repairHint) {
     lines.push('', '上一轮这个阶段的安排被服务端校验拦下,原因:', input.repairHint,
       '请针对列出的问题重写这个阶段的周变体;其它没被点名的部分可以沿用。')
   }
-  lines.push('', `请为这个阶段输出 ${Math.min(MAX_VARIANTS, Math.max(4, weeks))} 个周变体。`)
+  const requestedVariants = (input.blockWeeks?.length ?? 0) > 0
+    ? input.blockWeeks!.length
+    : Math.min(MAX_VARIANTS, Math.max(4, weeks))
+  lines.push('', `请为这个阶段输出 ${requestedVariants} 个周变体。`)
   return lines.join('\n')
 }
 
 /** 模型输出 → 可信的周变体:非法星期/未确认科目/空标题逐条丢弃,minutes 收进 [15,120],标题截 64 */
-export function normalizeWeekVariants(raw: unknown, confirmedSubjects: string[]): AiWeekVariant[] {
+export function normalizeWeekVariants(
+  raw: unknown,
+  confirmedSubjects: string[],
+  chapterSets?: WeekChapterSets,
+): AiWeekVariant[] {
   const allowed = new Set(confirmedSubjects)
   const weeks = Array.isArray((raw as { weeks?: unknown })?.weeks) ? (raw as { weeks: unknown[] }).weeks : []
   const variants: AiWeekVariant[] = []
-  for (const week of weeks.slice(0, MAX_VARIANTS)) {
+  for (const [weekIndex, week] of weeks.slice(0, MAX_VARIANTS).entries()) {
     if (!Array.isArray(week)) continue
     const tasks: AiWeekVariant = []
     const seen = new Set<string>()
@@ -150,9 +219,18 @@ export function normalizeWeekVariants(raw: unknown, confirmedSubjects: string[])
       const minutes = Number.isFinite(minutesRaw) && minutesRaw > 0
         ? Math.max(MIN_TASK_MINUTES, Math.min(MAX_TASK_MINUTES, minutesRaw))
         : DEFAULT_TASK_MINUTES
-      tasks.push({ weekday, subject, title: title.slice(0, MAX_TITLE_LENGTH), minutes })
+      const rawChapter = typeof task?.chapter === 'string' ? task.chapter.trim() : ''
+      const chapterMap = chapterSets?.[weekIndex]?.get(subject)
+      let chapterFields: Pick<AiWeekTask, 'chapterId' | 'chapterTitle' | 'chapterKind' | 'mastered' | 'rawChapter'> = {}
+      if (chapterMap && rawChapter) {
+        const info = chapterMap.get(rawChapter)
+        chapterFields = info
+          ? { chapterId: rawChapter, chapterTitle: info.title, chapterKind: info.kind, mastered: info.mastered }
+          : { rawChapter }
+      }
+      tasks.push({ weekday, subject, title: title.slice(0, MAX_TITLE_LENGTH), minutes, ...chapterFields })
     }
-    if (tasks.length > 0) variants.push(tasks)
+    if (tasks.length > 0 || chapterSets) variants.push(tasks)
   }
   return variants
 }
@@ -176,7 +254,7 @@ export async function refineStageToWeeks(input: StageRefineInput): Promise<AiWee
   } catch (error) {
     throw new Error(`细化输出无法解析为 JSON:${(error as Error)?.message ?? error}`)
   }
-  const variants = normalizeWeekVariants(parsed, input.confirmedSubjects)
+  const variants = normalizeWeekVariants(parsed, input.confirmedSubjects, input.chapterSets)
   if (variants.length === 0) {
     throw new Error('细化输出清洗后没有任何可用周变体')
   }

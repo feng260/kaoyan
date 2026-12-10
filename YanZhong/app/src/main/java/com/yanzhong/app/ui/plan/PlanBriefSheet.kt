@@ -6,9 +6,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,8 +30,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.yanzhong.app.data.remote.BriefSubjectPatch
 import com.yanzhong.app.data.remote.PlanBriefDto
 import com.yanzhong.app.data.remote.PlanBriefResp
@@ -71,6 +78,12 @@ internal fun PlanBriefSheet(
             brief.examSubjects.forEach { put(it.name, it.estimated) }
         }
     }
+    val masteredBySubject = remember(brief) {
+        mutableStateMapOf<String, List<String>>().apply {
+            brief.examSubjects.forEach { put(it.name, it.masteredChapters) }
+        }
+    }
+    var chapterPickerFor by remember { mutableStateOf<String?>(null) }
     var datePickerFor by remember { mutableStateOf<String?>(null) }
 
     AppSheet(title = "生成前，先确认计划口径", onDismiss = onDismiss) {
@@ -131,6 +144,21 @@ internal fun PlanBriefSheet(
                     )
                     TextAction(text = "改日期", onClick = { datePickerFor = subject.name })
                 }
+                val chapterOptions = resp.chapterOptions[subject.name].orEmpty()
+                if (chapterOptions.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            masteredBySubject[subject.name].orEmpty().size.let { count ->
+                                if (count == 0) "已掌握章节：未选择" else "已掌握章节：$count 个（不重学，只排复习）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextAction(text = "选择", onClick = { chapterPickerFor = subject.name })
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
         }
@@ -187,7 +215,8 @@ internal fun PlanBriefSheet(
                         remainingMinutes = minutesTexts[subject.name]?.toIntOrNull()
                             ?: subject.remainingMinutes,
                         milestoneDate = milestoneDates[subject.name].orEmpty(),
-                        estimated = estimatedFlags[subject.name] ?: subject.estimated
+                        estimated = estimatedFlags[subject.name] ?: subject.estimated,
+                        masteredChapters = masteredBySubject[subject.name].orEmpty()
                     )
                 }
                 onConfirm(briefPatchFromEdits(brief, edits))
@@ -225,6 +254,51 @@ internal fun PlanBriefSheet(
             }
         ) {
             DatePicker(state = pickerState)
+        }
+    }
+
+    chapterPickerFor?.let { name ->
+        val options = resp.chapterOptions[name].orEmpty()
+        var draft by remember(name) { mutableStateOf(masteredBySubject[name].orEmpty().toSet()) }
+        Dialog(onDismissRequest = { chapterPickerFor = null }) {
+            AppCard {
+                Text("${name} · 已掌握章节", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "勾选的章节不再安排系统学习，只保留回顾、练习与复习。拿不准就少勾。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(options, key = { it.id }) { option ->
+                        val checked = option.id in draft
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                                value = checked,
+                                role = Role.Checkbox,
+                                onValueChange = { draft = if (checked) draft - option.id else draft + option.id }
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(option.title, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextAction(text = "取消", onClick = { chapterPickerFor = null })
+                    TextAction(
+                        text = "确定",
+                        onClick = {
+                            masteredBySubject[name] = options.map { it.id }.filter { it in draft }
+                            chapterPickerFor = null
+                        }
+                    )
+                }
+            }
         }
     }
 }

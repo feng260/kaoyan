@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPlanningService, overdueSuggestion, slimToggleResponse, PlanningDb } from './service'
+import { chapterDisplay, createPlanningService, overdueSuggestion, slimToggleResponse, PlanningDb } from './service'
 import { emptyCheckup } from './checkup'
 import { dayStart, addDays, profileInputSchema } from './schemas'
 import { generateRulePlan as generateRulePlanRaw } from './generator'
@@ -2175,4 +2175,37 @@ test('parseTimetable appends a BYOK hint when the user model rejects the image',
   )
   // 失败请求不得把半份课表写进档案
   assert.equal(fake.state.profiles.length, 0)
+})
+
+test('chapterDisplay: 章节标签按轮次拼接', () => {
+  assert.equal(chapterDisplay('极限与连续', 'learn', false), '极限与连续 · 学习')
+  assert.equal(chapterDisplay('极限与连续', 'learn', true), '极限与连续 · 回顾')
+  assert.equal(chapterDisplay('极限计算专题', 'practice', false), '极限计算专题 · 练习')
+  assert.equal(chapterDisplay('历年真题套卷', 'review', false), '历年真题套卷 · 复习')
+  assert.equal(chapterDisplay(null, 'learn', false), null)
+})
+
+test('brief: 已掌握章节随补丁保存；开关开启时返回 chapterOptions，关闭时为空', async () => {
+  const fake = createFakeDb()
+  await seedActivePlan(fake, USER, [{ day: 1, minutes: 60, subject: '英语一' }], { brief: qualityBrief() })
+  const service = serviceWith(fake)
+  const original = process.env.PLAN_KB_ENABLED
+  process.env.PLAN_KB_ENABLED = 'true'
+  try {
+    const payload = await service.patchBrief(USER, {
+      examSubjects: [{ name: '英语一', masteredChapters: ['english.words1', 'english.words1'] }],
+    })
+    assert.deepEqual(payload.brief.examSubjects[0].masteredChapters, ['english.words1'])
+    const options = payload.chapterOptions['英语一']
+    assert.ok(Array.isArray(options) && options.length >= 8) // P1a 终审后只返回带 learn 节点的章节：英语 = 8
+    assert.equal(options[0].id, 'english.words1')
+  } finally {
+    if (original === undefined) delete process.env.PLAN_KB_ENABLED
+    else process.env.PLAN_KB_ENABLED = original
+  }
+
+  const fake2 = createFakeDb()
+  await seedActivePlan(fake2, USER, [{ day: 1, minutes: 60, subject: '英语一' }], { brief: qualityBrief() })
+  const plain = await serviceWith(fake2).getBrief(USER)
+  assert.deepEqual(plain.chapterOptions, {})
 })

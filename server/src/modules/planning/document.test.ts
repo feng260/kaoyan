@@ -231,3 +231,17 @@ test('briefToPrompt: 有校历锚点时告知模型,没有时整行缺席', () =
   assert.ok(withAnchor.includes('校历第 1 周:2026-09-07'), withAnchor)
   assert.ok(!briefToPrompt(normalizeBrief({})).includes('校历第 1 周'))
 })
+
+test('normalizeBrief: 保留并清洗 masteredChapters', () => {
+  const brief = normalizeBrief({
+    examSubjects: [{ name: '数学', masteredChapters: ['math.limit', 'math.limit', '', 42, 'x'.repeat(80)] }],
+  })
+  assert.deepEqual(brief.examSubjects[0].masteredChapters, ['math.limit', 'x'.repeat(64)])
+})
+
+test('mergeBrief: 面谈合并不会覆盖用户勾选的已掌握章节', () => {
+  const base = normalizeBrief({ examSubjects: [{ name: '数学', masteredChapters: ['math.limit'] }] })
+  const merged = mergeBrief(base, normalizeBrief({ examSubjects: [{ name: '数学', progress: '新进度' }] }))
+  assert.deepEqual(merged.examSubjects[0].masteredChapters, ['math.limit'])
+  assert.equal(merged.examSubjects[0].progress, '新进度')
+})

@@ -210,6 +210,8 @@ export const briefPatchSchema = z.object({
     estimated: z.boolean().nullish(),
     scope: z.string().max(500).nullish(),
     progress: z.string().max(500).nullish(),
+    /** 已掌握章节（章节 id）；只来源于确认页勾选，未知 id 由 planner 忽略 */
+    masteredChapters: z.array(z.string().trim().min(1).max(64)).max(200).nullish(),
   })).max(20).nullish(),
   fixedCommitments: z.array(z.object({
     weekday: z.number().int().min(1).max(7),

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeWeekVariants } from './refineStage'
+import { buildUserPrompt, normalizeWeekVariants, type StageRefineInput } from './refineStage'
+import { normalizeBrief } from './document'
 
 const SUBJECTS = ['申论', '行测']
 
@@ -50,4 +51,82 @@ test('returns an empty array when nothing survives so the caller degrades to tem
   assert.deepEqual(normalizeWeekVariants({ weeks: [[{ weekday: 1, subject: '申论', title: '' }]] }, SUBJECTS), [])
   assert.deepEqual(normalizeWeekVariants(null, SUBJECTS), [])
   assert.deepEqual(normalizeWeekVariants({ weeks: '不是数组' }, SUBJECTS), [])
+})
+
+function blockInput(): StageRefineInput {
+  return {
+    stage: { name: '筑基期', startDate: new Date('2026-01-05T00:00:00.000Z'), endDate: new Date('2026-01-18T00:00:00.000Z'), sortOrder: 0 },
+    brief: normalizeBrief(null),
+    confirmedSubjects: ['数学'],
+    weakSubjects: [],
+    targetType: '考研',
+    phase: 'foundation',
+    blockWeeks: [
+      {
+        startDate: '2026-01-05', endDate: '2026-01-11', targetMinutes: 1500,
+        units: [
+          { subject: '数学', chapterIds: ['math.limit'], chapterTitles: ['极限与连续'], title: '极限与连续', kind: 'learn', mastered: false, minutes: 800 },
+          { subject: '数学', chapterIds: ['math.diff'], chapterTitles: ['一元函数微分学'], title: '一元函数微分学', kind: 'learn', mastered: true, minutes: 400 },
+        ],
+      },
+      { startDate: '2026-01-12', endDate: '2026-01-18', targetMinutes: 1500, units: [] },
+    ],
+  }
+}
+
+test('block 模式 prompt: 逐周清单、chapter 约束、不再注入 playbook 知识点序列', () => {
+  const prompt = buildUserPrompt(blockInput())
+  assert.ok(prompt.includes('第 1 周'))
+  assert.ok(prompt.includes('第 2 周'))
+  assert.ok(prompt.includes('[math.limit] 极限与连续（学，约 800 分钟）'))
+  assert.ok(prompt.includes('[math.diff] 一元函数微分学（学，已掌握，只排回顾，约 400 分钟）'))
+  assert.ok(prompt.includes('"chapter"'))
+  assert.ok(prompt.includes('2 个周变体'))
+  assert.ok(!prompt.includes('知识点推进顺序'))
+  // 块模式下区间描述的是本块(不是整个阶段),不能再出现"按周循环使用"的整阶段措辞
+  assert.ok(!prompt.includes('按周循环使用'))
+  assert.ok(prompt.includes('2026-01-05 ~ 2026-01-18'))
+})
+
+test('block 模式解析 chapter: 本周有效 → 解析；跨周/未知 → rawChapter；没写就留空', () => {
+  const sets = [
+    new Map([['数学', new Map([['math.limit', { title: '极限与连续', kind: 'learn' as const, mastered: false }]])]]),
+    new Map([['数学', new Map([['math.diff', { title: '一元函数微分学', kind: 'learn' as const, mastered: false }]])]]),
+  ]
+  const variants = normalizeWeekVariants({
+    weeks: [
+      [{ weekday: 1, subject: '数学', title: '极限:教材精读', minutes: 45, chapter: 'math.limit' }],
+      [
+        { weekday: 1, subject: '数学', title: '微分:教材精读', minutes: 45, chapter: 'math.diff' },
+        { weekday: 2, subject: '数学', title: '跨周漂移', minutes: 45, chapter: 'math.limit' },
+        { weekday: 3, subject: '数学', title: '忘了写章节', minutes: 45 },
+      ],
+    ],
+  }, ['数学'], sets)
+  assert.equal(variants[0][0].chapterId, 'math.limit')
+  assert.equal(variants[0][0].chapterTitle, '极限与连续')
+  assert.equal(variants[0][0].chapterKind, 'learn')
+  assert.equal(variants[1][0].chapterId, 'math.diff')
+  assert.equal(variants[1][1].chapterId, undefined)
+  assert.equal(variants[1][1].rawChapter, 'math.limit')
+  assert.equal(variants[1][2].chapterId, undefined)
+  assert.equal(variants[1][2].rawChapter, undefined)
+})
+
+test('block 模式：中间周清洗为空时仍占位，变体与周保持 1:1', () => {
+  const sets = [
+    new Map([['数学', new Map([['math.limit', { title: '极限与连续', kind: 'learn' as const, mastered: false }]])]]),
+    new Map([['数学', new Map([['math.diff', { title: '一元函数微分学', kind: 'learn' as const, mastered: false }]])]]),
+    new Map([['数学', new Map([['math.integral', { title: '一元函数积分学', kind: 'learn' as const, mastered: false }]])]]),
+  ]
+  const variants = normalizeWeekVariants({
+    weeks: [
+      [{ weekday: 1, subject: '数学', title: '第 1 周任务', minutes: 45, chapter: 'math.limit' }],
+      [{ weekday: 0, subject: '数学', title: '非法星期会被清洗', minutes: 45, chapter: 'math.diff' }],
+      [{ weekday: 1, subject: '数学', title: '第 3 周任务', minutes: 45, chapter: 'math.integral' }],
+    ],
+  }, ['数学'], sets)
+  assert.equal(variants.length, 3)
+  assert.deepEqual(variants[1], [])
+  assert.equal(variants[2][0].chapterId, 'math.integral')
 })

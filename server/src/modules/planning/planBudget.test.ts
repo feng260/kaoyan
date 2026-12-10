@@ -189,3 +189,16 @@ test('canonicalBrief: 无 parity 的占用排在有 parity 的同键占用之前
   assert.equal(list[0].weekParity, undefined)
   assert.equal(list[1].weekParity, 'odd')
 })
+
+test('briefHash: 空 masteredChapters 不改变哈希,非空才参与且与顺序无关', () => {
+  const base = brief()
+  const empty = { ...base, examSubjects: [subject({ masteredChapters: [] })] }
+  assert.equal(briefHash(base, '2026-11-13'), briefHash(empty, '2026-11-13'))
+
+  const withOne = { ...base, examSubjects: [subject({ masteredChapters: ['math.limit'] })] }
+  assert.notEqual(briefHash(base, '2026-11-13'), briefHash(withOne, '2026-11-13'))
+
+  const reordered = { ...base, examSubjects: [subject({ masteredChapters: ['math.diff', 'math.limit'] })] }
+  const sorted = { ...base, examSubjects: [subject({ masteredChapters: ['math.limit', 'math.diff'] })] }
+  assert.equal(briefHash(reordered, '2026-11-13'), briefHash(sorted, '2026-11-13'))
+})

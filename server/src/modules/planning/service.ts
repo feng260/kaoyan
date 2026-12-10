@@ -38,6 +38,8 @@ import {
   buildCheckup, emptyCheckup, normalizeTzOffset, DEFAULT_TZ_OFFSET,
   type CheckupSummary,
 } from './checkup'
+import { packChapterOptions, subjectPackFor } from './knowledge/index'
+import { planKbEnabled } from './knowledge/flags'
 
 /**
  * 备考档案与计划的持久化(Phase 0)。
@@ -117,6 +119,8 @@ export interface PublicPlanItem {
   startTime: string | null
   /** 锁定后 AI 调整不得移动/改内容/删除;手工仍可改 */
   locked: boolean
+  /** 章节展示串「章节名 · 轮次」;旧计划或非内容包科目为 null */
+  chapter: string | null
 }
 
 export interface PublicPlan {
@@ -180,6 +184,7 @@ export interface BriefPatchSubjectInput {
   estimated?: boolean
   scope?: string
   progress?: string
+  masteredChapters?: string[]
 }
 
 export interface BriefPatchInput {
@@ -343,6 +348,15 @@ function serializeProfile(row: any): PublicProfile {
   }
 }
 
+/** 计划项展示用的章节标签:章节名 + 轮次(已掌握的 learn 轮叫「回顾」) */
+export function chapterDisplay(chapterTitle?: string | null, kind?: string | null, mastered?: boolean): string | null {
+  if (!chapterTitle) return null
+  const round = kind === 'review' ? '复习' : kind === 'practice' ? '练习' : mastered ? '回顾' : '学习'
+  // plan_items.chapter 是 VarChar(64):内容包里偏长的标题加上「· 轮次」可能超限,
+  // 落库时截断会整单事务回滚,所以这里硬性封顶保证任何内容包都不会把生成打断
+  return `${chapterTitle} · ${round}`.slice(0, 64)
+}
+
 function serializePlan(row: any, stages: any[], items: any[], stale: boolean): PublicPlan {
   const done = items.filter(i => i.status === 'done').length
   return {
@@ -379,6 +393,7 @@ function serializePlan(row: any, stages: any[], items: any[], stale: boolean): P
       slot: i.slot ?? null,
       startTime: i.startTime ?? null,
       locked: i.locked === true,
+      chapter: i.chapter ?? null,
     })),
     progress: {
       totalItems: items.length,
@@ -1256,6 +1271,13 @@ export function createPlanningService(
     const today = dayStart(new Date())
     const examDate = toDay(row.examDate)
     const budget = buildPlanBudget(brief, today, examDate)
+    // 口径确认页的章节选项：只在开关开启且该科有内容包时返回（响应字段，不写回 brief）
+    const chapterOptions = planKbEnabled()
+      ? Object.fromEntries(brief.examSubjects.flatMap(subject => {
+        const pack = subjectPackFor(row.targetType ?? '考研', subject.name)
+        return pack ? [[subject.name, packChapterOptions(pack)]] : []
+      }))
+      : {}
     return {
       brief,
       briefHash: briefHash(brief, dateOnly(row.examDate)),
@@ -1268,6 +1290,7 @@ export function createPlanningService(
       budget: budgetView(budget),
       capacityByWeekday: capacityByWeekday(brief, today, examDate),
       warnings: budget.warnings,
+      chapterOptions,
     }
   }
 
@@ -1384,6 +1407,9 @@ export function createPlanningService(
         if (patch.estimated !== undefined) subject.estimated = patch.estimated
         if (patch.scope !== undefined) subject.scope = String(patch.scope).slice(0, 200)
         if (patch.progress !== undefined) subject.progress = String(patch.progress).slice(0, 200)
+        if (patch.masteredChapters !== undefined && patch.masteredChapters !== null) {
+          subject.masteredChapters = [...new Set(patch.masteredChapters.map(id => String(id).trim()).filter(Boolean))].slice(0, 200)
+        }
       }
       if (input.fixedCommitments !== undefined) {
         brief.fixedCommitments = input.fixedCommitments
@@ -2888,6 +2914,8 @@ export function createPlanningService(
             sortOrder: item.sortOrder,
             slot: item.slot ?? null,
             startTime: item.startTime ?? null,
+            chapter: chapterDisplay(item.chapterTitle, item.chapterKind, item.mastered),
+            chapterId: item.chapterId ?? null,
           })),
         })
         return planRow

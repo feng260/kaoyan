@@ -4,6 +4,7 @@ import { addDays, diffDays } from './schemas'
 import { EMPTY_BRIEF, netAvailableMinutes, type PlanBrief } from './document'
 import { stageArchetypes, topicsForSubject, actionsForSubject, type PlaybookPhase } from './playbooks'
 import type { AiWeekVariant, GeneratedStage } from './generator'
+import type { SyllabusPlan } from './knowledge/syllabus'
 import {
   buildPlanSpec,
   compilePlanSpec,
@@ -401,4 +402,76 @@ test('verifyPlanSpec:预算超发、总排量超限与单日超预算各自报�
   assert.ok(codes.includes('SUBJECT_OVER_BUDGET'))
   assert.ok(codes.includes('TOTAL_OVER_BUDGET'))
   assert.ok(codes.includes('DAILY_OVER_BUDGET'))
+})
+
+function syllabusForFirstWeek(spec: PlanSpec, minutes: number): SyllabusPlan {
+  const week = spec.stages[0].weeks[0]
+  return {
+    subjects: [{
+      subject: '数学二',
+      units: [{
+        chapterIds: ['math.limit'], chapterTitles: ['极限与连续'], title: '极限与连续',
+        kind: 'learn', estHours: 16, mastered: false,
+        weekStart: week.startDate, weekEnd: week.endDate, minutes,
+      }],
+    }],
+    overflowUnits: 0, stretchSplitUnits: 0, mergedUnits: 0,
+  }
+}
+
+test('syllabus: 无周变体时兜底合成为单元任务，编译后带章节字段', () => {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 120)
+  const brief = sampleBrief(start)
+  // 先用空变体拿到真实周起点，再按同一周起点造 syllabus 重新构建（周切分是确定性的）
+  const draft = buildPlanSpec({ title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [], stages: stagesFor(start, exam, () => []) })
+  const syllabus = syllabusForFirstWeek(draft, 5000)
+  const spec = buildPlanSpec({
+    title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [],
+    stages: stagesFor(start, exam, () => []), syllabus,
+  })
+  assert.equal(spec.syllabus, syllabus)
+  const mathTasks = spec.stages[0].weeks[0].tasks.filter(task => task.subject === '数学二')
+  assert.ok(mathTasks.length > 0)
+  assert.ok(mathTasks.every(task => task.chapterId === 'math.limit'))
+  assert.ok(mathTasks.every(task => task.title.includes('极限与连续')))
+  const items = compilePlanSpec(spec).items
+  assert.ok(items.some(item => item.chapterId === 'math.limit' && item.chapterTitle === '极限与连续'))
+})
+
+test('syllabus: 周变体里的章节字段原样透传到任务与计划项', () => {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 120)
+  const variant: AiWeekVariant = [{
+    weekday: 1, subject: '数学二', title: '极限:教材精读 + 课后题 10 道', minutes: 60,
+    chapterId: 'math.limit', chapterTitle: '极限与连续', chapterKind: 'learn', mastered: false,
+  }]
+  const spec = buildPlanSpec({
+    title: 't', targetType: '考研', startDate: start, examDate: exam,
+    brief: sampleBrief(start), weakSubjects: [],
+    stages: stagesFor(start, exam, () => [variant]),
+  })
+  const item = compilePlanSpec(spec).items.find(candidate => candidate.title.includes('教材精读'))
+  assert.ok(item)
+  assert.equal(item.chapterId, 'math.limit')
+  assert.equal(item.chapterKind, 'learn')
+})
+
+test('syllabus: 一周没有引用任何单元时报告 CHAPTER_MISSING，修复后补齐', () => {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 120)
+  const brief = sampleBrief(start)
+  const draft = buildPlanSpec({ title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [], stages: stagesFor(start, exam, () => []) })
+  const syllabus = syllabusForFirstWeek(draft, 5000)
+  const spec = buildPlanSpec({
+    title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [],
+    stages: stagesFor(start, exam, () => []), syllabus,
+  })
+  // 模拟细化轮漏排：抹掉第一周所有章节引用
+  for (const task of spec.stages[0].weeks[0].tasks) delete task.chapterId
+  const verification = verifyPlanSpec(spec, compilePlanSpec(spec))
+  assert.ok(verification.issues.some(issue => issue.code === 'CHAPTER_MISSING' && issue.subject === '数学二'))
+  const repaired = repairPlanSpec(spec, verification)
+  assert.ok(repaired.actions.some(action => action.includes('极限与连续')))
+  assert.ok(repaired.spec.stages[0].weeks[0].tasks.some(task => task.chapterId === 'math.limit'))
 })

@@ -182,6 +182,10 @@ export function canonicalBrief(brief: PlanBrief, examDate: string): string {
         remainingMinutes: subject.remainingMinutes, milestone: subject.milestone,
         milestoneDate: subject.milestoneDate, milestoneMinutes: subject.milestoneMinutes,
         estimated: subject.estimated,
+        // 空数组不写进哈希：否则所有旧口径的 briefHash 都会变（同 termWeekOneStart 的坑）
+        ...(subject.masteredChapters?.length
+          ? { masteredChapters: [...subject.masteredChapters].sort() }
+          : {}),
       })),
     availability: windows(brief.availability),
     fixedCommitments: [...brief.fixedCommitments]

@@ -123,7 +123,18 @@ export interface PlanBrief {
   focus: string[]
   materials: string[]
   notes: string[]
-  examSubjects: Array<{ name: string; progress: string; scope: string; remainingMinutes: number; milestone: string; milestoneDate: string; milestoneMinutes: number; estimated: boolean }>
+  examSubjects: Array<{
+    name: string
+    progress: string
+    scope: string
+    remainingMinutes: number
+    milestone: string
+    milestoneDate: string
+    milestoneMinutes: number
+    estimated: boolean
+    /** 用户勾选的已掌握章节（章节 id）；只影响排期，面谈文字进度不写这里 */
+    masteredChapters?: string[]
+  }>
   availability: BriefAvailability
   fixedCommitments: BriefCommitment[]
   /** 校历第 1 周的周一,YYYY-MM-DD。空 = 不启用单双周,带 parity 的占用按每周都占算 */
@@ -396,6 +407,8 @@ export function normalizeBrief(raw: any): PlanBrief {
       milestoneDate: isoDay(item?.milestoneDate),
       milestoneMinutes: Number.isSafeInteger(item?.milestoneMinutes) && item.milestoneMinutes > 0 ? item.milestoneMinutes : 0,
       estimated: item?.estimated === true,
+      masteredChapters: [...new Set((Array.isArray(item?.masteredChapters) ? item.masteredChapters : [])
+        .map((id: unknown) => (typeof id === 'string' ? str(id, 64) : '')).filter(Boolean))].slice(0, 200),
     })).filter((item: PlanBrief['examSubjects'][number]) => item.name),
     availability: normalizeAvailability(raw.availability),
     fixedCommitments: normalizeCommitments(raw.fixedCommitments),
@@ -443,6 +456,7 @@ export function mergeBrief(base: PlanBrief, patch: PlanBrief): PlanBrief {
       milestoneMinutes: subject.milestoneMinutes > 0 ? subject.milestoneMinutes : prev?.milestoneMinutes ?? 0,
       // 本轮没给具体值就沿用上一轮的估计标记;给了具体值就以本轮模型明确写的为准
       estimated: subject.estimated || (prev?.estimated === true && !hasOwnValues(subject)),
+      masteredChapters: prev?.masteredChapters ?? [],
     })
   }
   return {

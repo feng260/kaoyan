@@ -18,6 +18,9 @@ import {
 } from './planSpec'
 import { critiquePlan } from './planCritic'
 import type { PlanBudget } from './planBudget'
+import { buildSyllabusPlan } from './knowledge/syllabus'
+import { planKbEnabled } from './knowledge/flags'
+import { blockChapterSets, blockWeekUnits, chunkWeeks, hasUnits } from './refineBlocks'
 
 /**
  * AI 版计划生成器。
@@ -510,39 +513,104 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
     budget: input.budget ?? null,
   })
 
-  report(25, 'refining', `正在细化 ${ranges.length} 个阶段的每周任务(并行)`)
-  // L2 阶段细化轮:每个阶段并行调一次模型,产出 4-8 个周变体任务序列(累计数万字的
-  // 生成预算主要花在这里)——这是追平人工规划密度的关键一步。任一阶段失败只降级为
-  // 该阶段的知识库兜底排课,绝不阻塞整份计划。
-  const refineResults = await Promise.allSettled(ranges.map((stage, index) => {
-    const stageSpec = draftSpec.stages[index]
-    const weeklyTargetMinutes = Math.round(
-      stageSpec.weeks.reduce((sum, week) => sum + week.targetMinutes, 0) / Math.max(1, stageSpec.weeks.length))
-    return refineStageToWeeks({
-      stage,
-      brief,
-      confirmedSubjects,
-      weakSubjects: input.weakSubjects.filter(Boolean),
+  // 有内容包的科目先用确定性排期定「哪周学哪章」，开关关闭时为 null，链路行为不变
+  const syllabus = planKbEnabled()
+    ? buildSyllabusPlan({
       targetType: input.targetType,
-      weeklyTargetMinutes,
-      subjectMix: stageSpec.subjectMix,
-      phase: stageSpec.phase,
+      brief,
+      weeks: draftSpec.stages.flatMap(stage => stage.weeks.map((week, index) => ({
+        stageOrder: stage.sortOrder,
+        weekIndex: index,
+        phase: stage.phase,
+        startDate: week.startDate,
+        endDate: week.endDate,
+        targetMinutes: week.targetMinutes,
+        shares: stage.subjectMix,
+      }))),
+      foundation: input.foundation,
+      weakSubjects: input.weakSubjects.filter(Boolean),
     })
-  }))
-  refineResults.forEach((result, index) => {
-    if (result.status === 'fulfilled' && result.value.length > 0) {
-      ranges[index].weekVariants = result.value
-    } else {
-      const reason = result.status === 'rejected' ? (result.reason as Error)?.message : '细化结果为空'
-      console.warn(`[planning] 阶段「${ranges[index].name}」细化失败,回退知识库排课:`, reason)
-    }
-  })
+    : null
+  // 有开关不够：整份计划没有任何章节单元时仍走旧路径（避免无收益的块化调用）
+  const kbActive = syllabus !== null
+    && syllabus.subjects.some(subject => (subject.units?.length ?? 0) > 0)
+
+  report(25, 'refining', `正在细化 ${ranges.length} 个阶段的每周任务(并行)`)
+
+  /** 有 syllabus：阶段按 ≤8 周分块，每块一次调用，块内变体与周 1:1；块失败回退兜底合成 */
+  const refineOneStage = async (stageIndex: number, specForWeeks: PlanSpec, hint?: string): Promise<AiWeekVariant[]> => {
+    const stage = ranges[stageIndex]
+    const stageSpec = specForWeeks.stages[stageIndex]
+    const blocks = chunkWeeks(stageSpec.weeks)
+    const settled = await Promise.allSettled(blocks.map(async block => {
+      const blockUnits = blockWeekUnits(block, syllabus!, confirmedSubjects)
+      const useBlock = hasUnits(blockUnits)
+      const variants = await refineStageToWeeks({
+        stage,
+        brief,
+        confirmedSubjects,
+        weakSubjects: input.weakSubjects.filter(Boolean),
+        targetType: input.targetType,
+        weeklyTargetMinutes: Math.round(block.reduce((sum, week) => sum + week.targetMinutes, 0) / Math.max(1, block.length)),
+        subjectMix: stageSpec.subjectMix,
+        phase: stageSpec.phase,
+        ...(useBlock ? { blockWeeks: blockUnits, chapterSets: blockChapterSets(block, syllabus!, confirmedSubjects) } : {}),
+        ...(hint ? { repairHint: hint } : {}),
+      })
+      return { block, variants }
+    }))
+    const variants: AiWeekVariant[] = []
+    settled.forEach((result, blockIndex) => {
+      const block = blocks[blockIndex]
+      if (result.status !== 'fulfilled') {
+        console.warn(`[planning] 阶段「${stage.name}」第 ${blockIndex + 1} 块细化失败,回退兜底合成:`, (result.reason as Error)?.message ?? result.reason)
+        variants.push(...block.map(() => [] as AiWeekVariant))
+        return
+      }
+      const got = result.value.variants
+      // 块内必须与周数 1:1，否则后续块的周映射会错位；无清单的块允许变体在块内循环
+      variants.push(...block.map((_, weekIndex) => got[weekIndex % Math.max(1, got.length)] ?? []))
+    })
+    return variants
+  }
+
+  if (!kbActive) {
+    // 旧路径：整阶段一次调用、4-8 变体循环（与开关关闭前的行为完全一致）
+    const refineResults = await Promise.allSettled(ranges.map((stage, index) => {
+      const stageSpec = draftSpec.stages[index]
+      const weeklyTargetMinutes = Math.round(
+        stageSpec.weeks.reduce((sum, week) => sum + week.targetMinutes, 0) / Math.max(1, stageSpec.weeks.length))
+      return refineStageToWeeks({
+        stage, brief, confirmedSubjects, weakSubjects: input.weakSubjects.filter(Boolean),
+        targetType: input.targetType, weeklyTargetMinutes, subjectMix: stageSpec.subjectMix, phase: stageSpec.phase,
+      })
+    }))
+    refineResults.forEach((result, index) => {
+      if (result.status === 'fulfilled' && result.value.length > 0) {
+        ranges[index].weekVariants = result.value
+      } else {
+        const reason = result.status === 'rejected' ? (result.reason as Error)?.message : '细化结果为空'
+        console.warn(`[planning] 阶段「${ranges[index].name}」细化失败,回退知识库排课:`, reason)
+      }
+    })
+  } else {
+    const settledStages = await Promise.allSettled(ranges.map((_, index) => refineOneStage(index, draftSpec)))
+    settledStages.forEach((result, index) => {
+      if (result.status === 'fulfilled' && result.value.some(variant => variant.length > 0)) {
+        ranges[index].weekVariants = result.value
+      } else {
+        const reason = result.status === 'rejected' ? (result.reason as Error)?.message : '细化结果为空'
+        console.warn(`[planning] 阶段「${ranges[index].name}」细化失败,回退知识库排课:`, reason)
+      }
+    })
+  }
 
   const rebuild = () => {
     const nextSpec = buildPlanSpec({
       title, targetType: input.targetType, startDate: today, examDate: exam,
       brief, weakSubjects: input.weakSubjects.filter(Boolean), stages: ranges,
       budget: input.budget ?? null,
+      syllabus,
     })
     const nextPlan = compilePlanSpec(nextSpec)
     return { spec: nextSpec, plan: nextPlan, verification: verifyPlanSpec(nextSpec, nextPlan) }
@@ -558,7 +626,7 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   for (let round = 1; round <= maxRounds; round++) {
     report(65 + round * 3, 'verifying', `第 ${round} 轮校验:容量、科目覆盖与任务递进`)
     const actionable = verification.issues.some(issue => issue.severity === 'error'
-      || ['WEEK_PATTERN', 'MISSING_SUBJECT', 'SUBJECT_MIX', 'TASK_TOO_LONG', 'DUPLICATE_TITLE', 'SYLLABUS_THIN'].includes(issue.code))
+      || ['WEEK_PATTERN', 'MISSING_SUBJECT', 'SUBJECT_MIX', 'TASK_TOO_LONG', 'DUPLICATE_TITLE', 'SYLLABUS_THIN', 'CHAPTER_MISSING'].includes(issue.code))
     if (actionable) {
       report(70 + round * 3, 'repairing', '正在修复校验发现的问题(只改失败的部分)')
       const repaired = repairPlanSpec(spec, verification)
@@ -593,25 +661,26 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
         repairHintForStage(verification, index),
         ...verdict.issues.filter(issue => (issue.stage ?? 0) - 1 === index).map(issue => `- ${issue.fix}`),
       ].filter(Boolean).join('\n')
-      const stageSpec = spec.stages[index]
-      const weeklyTarget = Math.round(stageSpec.weeks.reduce((sum, week) => sum + week.targetMinutes, 0)
-        / Math.max(1, stageSpec.weeks.length))
-      const variants = await refineStageToWeeks({
-        stage: ranges[index],
-        brief,
-        confirmedSubjects,
-        weakSubjects: input.weakSubjects.filter(Boolean),
-        targetType: input.targetType,
-        weeklyTargetMinutes: weeklyTarget,
-        subjectMix: stageSpec.subjectMix,
-        phase: stageSpec.phase,
-        repairHint: hint || verdict.summary || '请提升这一阶段的递进与任务具体度',
-      })
+      const fallbackHint = hint || verdict.summary || '请提升这一阶段的递进与任务具体度'
+      const variants = kbActive
+        ? await refineOneStage(index, spec, fallbackHint)
+        : await refineStageToWeeks({
+          stage: ranges[index],
+          brief,
+          confirmedSubjects,
+          weakSubjects: input.weakSubjects.filter(Boolean),
+          targetType: input.targetType,
+          weeklyTargetMinutes: Math.round(
+            spec.stages[index].weeks.reduce((sum, week) => sum + week.targetMinutes, 0) / Math.max(1, spec.stages[index].weeks.length)),
+          subjectMix: spec.stages[index].subjectMix,
+          phase: spec.stages[index].phase,
+          repairHint: fallbackHint,
+        })
       return { index, variants }
     }))
     let changed = false
     for (const result of refined) {
-      if (result.status === 'fulfilled' && result.value.variants.length > 0) {
+      if (result.status === 'fulfilled' && result.value.variants.some(variant => variant.length > 0)) {
         ranges[result.value.index].weekVariants = result.value.variants
         changed = true
       } else if (result.status === 'rejected') {

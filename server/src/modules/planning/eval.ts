@@ -1,8 +1,9 @@
 import { addDays, dayStart, diffDays } from './schemas'
 import { EMPTY_BRIEF, netAvailableMinutes, type PlanBrief } from './document'
 import { stageArchetypes, topicsForSubject, actionsForSubject, type PlaybookPhase } from './playbooks'
-import type { AiWeekVariant, GeneratedPlan, GeneratedStage } from './generator'
+import type { AiWeekVariant, GeneratedItem, GeneratedPlan, GeneratedStage } from './generator'
 import { buildPlanSpec, compilePlanSpec, verifyPlanSpec, type PlanSpec } from './planSpec'
+import type { SyllabusPlan, SyllabusUnit } from './knowledge/syllabus'
 
 /**
  * 计划质量评测:把 PlanSpec 编译后算一组可比较的指标。
@@ -33,6 +34,24 @@ export type PlanMetrics = {
   issuesByCode: Record<string, number>
   errorCount: number
   warningCount: number
+  /** 带可验收口径（题量/页码/时限/正确率/默写）的标题占比，0–1；「任务太泛」的直接指标 */
+  titleSpecificity: number
+  /** 有内容包科目：落在 syllabus 单元上的分钟 / syllabus 总分钟，0–1；无 syllabus 为 1 */
+  chapterCoverage: number
+  /** 有包科目里没有解析出章节的任务分钟占比，0–1 */
+  chapterDrift: number
+  /** 带章节标签的任务占比 */
+  chapterTitleRatio: number
+  /** 单元拉伸比 P50/P95（已掌握回顾单元不计） */
+  unitStretch: { p50: number; p95: number }
+  /** 拉伸比 > 2 的单元占比 */
+  stretchRate: number
+  /** planner 记录的跨阶段溢出单元数 */
+  roundOverflowUnits: number
+  /** planner 记录的拉伸拆分单元数 */
+  stretchSplitUnits: number
+  /** 薄弱科目 practice+review 占比 − 非薄弱科目同口径占比；>0 表示倾斜生效 */
+  personalityTilt: number
 }
 
 function iso(d: Date): string {
@@ -45,6 +64,105 @@ function capacityBetween(brief: PlanBrief, start: string, exam: string): number 
     total += netAvailableMinutes(brief, new Date(`${day}T00:00:00.000Z`))
   }
   return total
+}
+
+/**
+ * 一个标题算「具体」的条件：含可验收的量或口径 ——
+ * 题量/篇页条套次（带数字）、限时、正确率、默写、复述。
+ * 这是启发式指标，只用来做版本间对比，不用来卡生成。
+ */
+const SPECIFIC_TITLE = /(\d+\s*(道|题|篇|页|条|个|套|次))|限时|正确率|默写|复述/
+
+export function titleSpecificityOf(items: Array<Pick<GeneratedItem, 'title'>>): number {
+  if (items.length === 0) return 1
+  const hit = items.filter(item => SPECIFIC_TITLE.test(item.title)).length
+  return Math.round((hit / items.length) * 100) / 100
+}
+
+export type ChapterMetrics = Pick<PlanMetrics,
+  'chapterCoverage' | 'chapterDrift' | 'chapterTitleRatio' | 'unitStretch' | 'stretchRate' | 'personalityTilt'>
+
+type ChapterItem = Pick<GeneratedItem, 'subject' | 'title' | 'minutes' | 'chapterId' | 'chapterTitle' | 'chapterKind'>
+
+function ratio(part: number, total: number): number {
+  if (total === 0) return 0
+  return Math.round((part / total) * 100) / 100
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+/** 章节类指标：只依赖 syllabus 与计划项字段，便于单测与 e2e 复用 */
+export function chapterMetricsOf(
+  syllabus: SyllabusPlan | null | undefined,
+  items: ChapterItem[],
+  subjects: Array<{ name: string; weak: boolean }>,
+): ChapterMetrics {
+  const chapterTitleRatio = ratio(items.filter(item => item.chapterTitle).length, items.length)
+  if (!syllabus) {
+    return { chapterCoverage: 1, chapterDrift: 0, chapterTitleRatio, unitStretch: { p50: 0, p95: 0 }, stretchRate: 0, personalityTilt: 0 }
+  }
+  // 只收有内容包的科目：units 为 null 的科目（无包，走旧路径）不能当作「有包」参与漂移与倾斜口径
+  const unitsBySubject = new Map<string, SyllabusUnit[]>()
+  for (const entry of syllabus.subjects) {
+    if (!entry.units) continue
+    unitsBySubject.set(entry.subject, entry.units)
+  }
+  const allUnits = [...unitsBySubject.values()].flat()
+  const chaptersOf = (subject: string) => new Set((unitsBySubject.get(subject) ?? []).flatMap(unit => unit.chapterIds))
+
+  let covered = 0
+  let drift = 0
+  let packedMinutes = 0
+  for (const item of items) {
+    if (!unitsBySubject.has(item.subject)) continue
+    packedMinutes += item.minutes
+    if (item.chapterId && chaptersOf(item.subject).has(item.chapterId)) covered += item.minutes
+    else drift += item.minutes
+  }
+  const syllabusMinutes = allUnits.reduce((sum, unit) => sum + unit.minutes, 0)
+
+  // 同一单元被切到多周时先合并，再算拉伸比；已掌握的回顾单元不参与
+  const aggregate = new Map<string, { minutes: number; estHours: number }>()
+  for (const unit of allUnits) {
+    if (unit.mastered) continue
+    const key = `${unit.chapterIds.join('|')}|${unit.kind}|${unit.title}`
+    const entry = aggregate.get(key) ?? { minutes: 0, estHours: unit.estHours }
+    entry.minutes += unit.minutes
+    aggregate.set(key, entry)
+  }
+  const stretches = [...aggregate.values()]
+    .map(entry => entry.minutes / (entry.estHours * 60))
+    .sort((a, b) => a - b)
+  const percentile = (p: number) => stretches.length === 0
+    ? 0
+    : round2(stretches[Math.min(stretches.length - 1, Math.max(0, Math.ceil(stretches.length * p) - 1))])
+
+  // 薄弱倾斜：只看有包科目，practice + review 的分钟占比
+  const weak = new Set(subjects.filter(subject => subject.weak).map(subject => subject.name))
+  const shareOf = (group: 'weak' | 'nonWeak'): number | null => {
+    let tilted = 0
+    let total = 0
+    for (const item of items) {
+      if (!unitsBySubject.has(item.subject)) continue
+      if ((group === 'weak') !== weak.has(item.subject)) continue
+      total += item.minutes
+      if (item.chapterKind === 'practice' || item.chapterKind === 'review') tilted += item.minutes
+    }
+    return total === 0 ? null : tilted / total
+  }
+  const weakShare = shareOf('weak')
+  const nonWeakShare = shareOf('nonWeak')
+
+  return {
+    chapterCoverage: syllabusMinutes === 0 ? 1 : round2(Math.min(1, covered / syllabusMinutes)),
+    chapterDrift: ratio(drift, packedMinutes),
+    chapterTitleRatio,
+    unitStretch: { p50: percentile(0.5), p95: percentile(0.95) },
+    stretchRate: ratio(stretches.filter(value => value > 2).length, stretches.length),
+    personalityTilt: weakShare === null || nonWeakShare === null ? 0 : round2(weakShare - nonWeakShare),
+  }
 }
 
 export function evaluatePlan(spec: PlanSpec, plan: GeneratedPlan): PlanMetrics {
@@ -112,6 +230,10 @@ export function evaluatePlan(spec: PlanSpec, plan: GeneratedPlan): PlanMetrics {
     issuesByCode,
     errorCount: verification.issues.filter(issue => issue.severity === 'error').length,
     warningCount: verification.issues.filter(issue => issue.severity === 'warn').length,
+    titleSpecificity: titleSpecificityOf(plan.items),
+    ...chapterMetricsOf(spec.syllabus, plan.items, spec.subjects.map(subject => ({ name: subject.name, weak: subject.weak }))),
+    roundOverflowUnits: spec.syllabus?.overflowUnits ?? 0,
+    stretchSplitUnits: spec.syllabus?.stretchSplitUnits ?? 0,
   }
 }
 

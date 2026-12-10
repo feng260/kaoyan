@@ -309,6 +309,8 @@ model PlanItem {
   slot      String?  @db.VarChar(16) // morning/afternoon/evening:由编译器按空闲窗口给出
   startTime String?  @db.VarChar(5) // 建议开始时刻 HH:mm;App 按它排序并展示
   locked    Boolean  @default(false) // 锁定后 AI 调整不得移动/改内容/删除;手工仍可改
+  chapter   String?  @db.VarChar(64) // 展示串「章节名 · 轮次」；旧计划为空
+  chapterId String?  @db.VarChar(64) // 章节 id，供完成率聚合；与展示串分开存
 
   plan  Plan      @relation(fields: [planId], references: [id], onDelete: Cascade)
   stage PlanStage @relation(fields: [stageId], references: [id], onDelete: Cascade)

@@ -98,15 +98,32 @@ class PlanBudgetTest {
         ))
         val patches = briefPatchFromEdits(brief, mapOf(
             "数学" to BriefSubjectEdit(remainingMinutes = 900, milestoneDate = "2026-12-05",
-                estimated = true),
+                estimated = true, masteredChapters = emptyList()),
             "英语" to BriefSubjectEdit(remainingMinutes = 300, milestoneDate = "2026-12-10",
-                estimated = false)
+                estimated = false, masteredChapters = emptyList())
         ))
         assertEquals(1, patches.size)
         assertEquals("数学", patches.single().name)
         assertEquals(900, patches.single().remainingMinutes)
         assertEquals("2026-12-05", patches.single().milestoneDate)
         assertEquals(true, patches.single().estimated)
+    }
+
+    @Test fun briefPatchEmitsMasteredChaptersOnlyWhenSelectionChanges() {
+        val brief = PlanBriefDto(examSubjects = listOf(
+            BriefSubjectDto(name = "英语一", remainingMinutes = 120,
+                masteredChapters = listOf("english.words1"))
+        ))
+        val unchanged = briefPatchFromEdits(brief, mapOf(
+            "英语一" to BriefSubjectEdit(120, "", false, listOf("english.words1"))
+        ))
+        assertTrue(unchanged.isEmpty())
+        val changed = briefPatchFromEdits(brief, mapOf(
+            "英语一" to BriefSubjectEdit(120, "", false,
+                listOf("english.words2", "english.words1"))
+        ))
+        assertEquals(listOf("english.words2", "english.words1"),
+            changed.single().masteredChapters)
     }
 
     @Test fun subjectDeltaToneOnlyFlagsDifferencesOverFivePercent() {
