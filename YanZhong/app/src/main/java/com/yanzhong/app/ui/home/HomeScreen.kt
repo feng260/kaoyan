@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -196,6 +197,11 @@ fun HomeScreen(
     }
     /** 今日已完成任务 id:节奏卡概览行按任务真实完成态统计,与展开后的任务段一一对应 */
     val doneTaskIds = remember(state.today.done) { state.today.done.map { it.id }.toSet() }
+    /** 逾期区展开态:≤3 项默认展开;数量跨过阈值时按新数量回到默认态 */
+    val overdueDefaultExpanded = overdueExpandedByDefault(state.today.overdue.size)
+    var overdueExpanded by rememberSaveable(overdueDefaultExpanded) {
+        mutableStateOf(overdueDefaultExpanded)
+    }
 
     Box(Modifier.fillMaxSize()) {
         if (expanded) {
@@ -305,6 +311,8 @@ fun HomeScreen(
                             subjects = state.subjects,
                             today = state.now,
                             planSlots = planSlots,
+                            overdueExpanded = overdueExpanded,
+                            onToggleOverdue = { overdueExpanded = !overdueExpanded },
                             onComplete = { completeWithUndo(it) },
                             onPostpone = { postponeWithUndo(it) },
                             onPostponeRequest = { if (!it.isServerPlanItem()) postponeCandidate = it },
@@ -490,6 +498,8 @@ fun HomeScreen(
                 subjects = state.subjects,
                 today = state.now,
                 planSlots = planSlots,
+                overdueExpanded = overdueExpanded,
+                onToggleOverdue = { overdueExpanded = !overdueExpanded },
                 onComplete = { completeWithUndo(it) },
                 onPostpone = { postponeWithUndo(it) },
                 onPostponeRequest = { if (!it.isServerPlanItem()) postponeCandidate = it },

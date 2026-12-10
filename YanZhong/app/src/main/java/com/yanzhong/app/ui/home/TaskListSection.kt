@@ -62,6 +62,9 @@ import com.yanzhong.app.ui.theme.TextAction
 import com.yanzhong.app.ui.theme.WarnRed
 import com.yanzhong.app.util.TimeUtils
 
+/** 逾期区默认展开态:超过 3 项才默认收起,避免历史任务把今日列表撑长 */
+internal fun overdueExpandedByDefault(overdueCount: Int): Boolean = overdueCount <= 3
+
 /** 今日待办列表:点圆环或右滑完成、左滑顺延、点「开始」直接专注(PRD 3.3 / 6.5)。
  *  LazyListScope 扩展:待办逐项成 item(key=id),增删带位移动画且互不牵连重组 */
 fun LazyListScope.taskListSection(
@@ -71,6 +74,8 @@ fun LazyListScope.taskListSection(
     subjects: List<SubjectEntity>,
     today: Long,
     planSlots: Map<Long, String> = emptyMap(),
+    overdueExpanded: Boolean = true,
+    onToggleOverdue: () -> Unit = {},
     onComplete: (TaskEntity) -> Unit,
     onPostpone: (TaskEntity) -> Unit,
     onPostponeRequest: (TaskEntity) -> Unit,
@@ -126,27 +131,44 @@ fun LazyListScope.taskListSection(
 
     if (overdueTasks.isNotEmpty()) {
         item(key = "overdue-section-header") {
-            SectionHeader(title = "逾期", meta = "${overdueTasks.size} 项")
-        }
-        items(overdueTasks, key = { it.id }) { task ->
-            val subject = subjects.firstOrNull { it.id == task.subjectId }
-            TaskRow(
-                task = task,
-                subjectColor = subject?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary,
-                subjectName = subject?.name ?: "未分类",
-                overdue = true,
-                planSlot = planSlots[task.id],
-                onComplete = { onComplete(task) },
-                onPostpone = { onPostpone(task) },
-                onPostponeRequest = { onPostponeRequest(task) },
-                onStartFocus = { onStartFocus(task) },
-                onClick = { onTaskClick(task) },
-                modifier = Modifier.animateItem(
-                    fadeInSpec = tween(AppMotion.State, easing = AppMotion.EnterEasing),
-                    placementSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
-                    fadeOutSpec = tween(AppMotion.Tab)
-                )
+            SectionHeader(
+                title = "逾期",
+                meta = "${overdueTasks.size} 项",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onToggleOverdue)
+                    .heightIn(min = 48.dp),
+                action = {
+                    Icon(
+                        imageVector = if (overdueExpanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                        contentDescription = if (overdueExpanded) "收起逾期任务" else "展开逾期任务",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             )
+        }
+        if (overdueExpanded) {
+            items(overdueTasks, key = { it.id }) { task ->
+                val subject = subjects.firstOrNull { it.id == task.subjectId }
+                TaskRow(
+                    task = task,
+                    subjectColor = subject?.let { Color(it.colorArgb) } ?: MaterialTheme.colorScheme.primary,
+                    subjectName = subject?.name ?: "未分类",
+                    overdue = true,
+                    planSlot = planSlots[task.id],
+                    onComplete = { onComplete(task) },
+                    onPostpone = { onPostpone(task) },
+                    onPostponeRequest = { onPostponeRequest(task) },
+                    onStartFocus = { onStartFocus(task) },
+                    onClick = { onTaskClick(task) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(AppMotion.State, easing = AppMotion.EnterEasing),
+                        placementSpec = tween(AppMotion.State, easing = AppMotion.StateEasing),
+                        fadeOutSpec = tween(AppMotion.Tab)
+                    )
+                )
+            }
         }
     }
 
