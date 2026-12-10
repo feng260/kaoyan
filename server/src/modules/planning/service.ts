@@ -1624,6 +1624,16 @@ export function createPlanningService(
       return generationJobs.runningCount()
     },
 
+    /** 管理端:当前运行中的生成任务快照 */
+    listRunningGenerations(): PlanGenerationJob[] {
+      return generationJobs.listRunning()
+    },
+
+    /** 管理端:TTL 内的最近任务(运行中 + 已结束) */
+    recentGenerationJobs(limit = 20): PlanGenerationJob[] {
+      return generationJobs.listRecent(limit)
+    },
+
     async confirmPlan(userGuid: string, planId: number): Promise<PublicPlan> {
       await db.$transaction(async tx => {
         const draft = await tx.plan.findFirst({ where: { id: planId, userGuid, status: 'draft' } })
@@ -2902,4 +2912,9 @@ export const planningService = createPlanningService(prisma as unknown as Planni
 /** 管理端显示当前并发生成数;单实例进程内统计 */
 export function runningGenerationCount(): number {
   return planningService.runningGenerationCount()
+}
+
+/** 管理端:TTL 内最近生成任务(运行中 + 已结束,含失败原因) */
+export function recentGenerationJobs(limit = 20): PlanGenerationJob[] {
+  return planningService.recentGenerationJobs(limit)
 }

@@ -73,6 +73,22 @@ export class GenerationJobStore {
     return count
   }
 
+  /** 管理端:当前运行中的任务(副本,不暴露内部引用) */
+  listRunning(): PlanGenerationJob[] {
+    const running: PlanGenerationJob[] = []
+    for (const job of this.jobs.values()) if (job.status === 'running') running.push({ ...job })
+    return running.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /** 管理端:TTL 内的最近任务(运行中 + 已结束),按最近更新倒序 */
+  listRecent(limit = 20): PlanGenerationJob[] {
+    this.prune()
+    return [...this.jobs.values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, Math.max(0, limit))
+      .map(job => ({ ...job }))
+  }
+
   update(id: string, patch: Partial<PlanGenerationJob>): PlanGenerationJob | null {
     const job = this.jobs.get(id)
     if (!job) return null

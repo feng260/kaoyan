@@ -5,125 +5,360 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>日拱 · 管理后台</title>
 <style>
-  :root{--bg:#12142a;--card:#1a1d38;--line:#2c3055;--txt:#e8eaf6;--dim:#8f95c8;--pri:#5865f2;--ok:#2e9e5b;--err:#e5534b;--amber:#f5a83c}
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--txt);min-height:100vh}
-  .login{max-width:380px;margin:14vh auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:32px}
-  .login h1{font-size:20px;margin-bottom:4px}.login p{color:var(--dim);font-size:13px;margin-bottom:20px}
-  input,textarea{width:100%;background:#12142a;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:10px 12px;font-size:14px;margin-bottom:12px}
-  button{cursor:pointer;border:none;border-radius:8px;padding:10px 18px;font-size:14px;background:var(--pri);color:#fff}
-  button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim)}
-  button.danger{background:transparent;border:1px solid var(--err);color:var(--err)}
-  header{display:flex;align-items:center;gap:14px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--card)}
-  header h1{font-size:17px}header .sp{flex:1}
-  nav{display:flex;gap:6px;padding:0 24px;border-bottom:1px solid var(--line)}
-  nav a{padding:12px 18px;color:var(--dim);text-decoration:none;font-size:14px;border-bottom:2px solid transparent}
-  nav a.on{color:var(--txt);border-color:var(--pri)}
-  main{max-width:1080px;margin:0 auto;padding:24px}
-  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-bottom:24px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
-  .card .v{font-size:26px;font-weight:700}.card .l{color:var(--dim);font-size:12px;margin-top:2px}
-  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:13px}
-  th{color:var(--dim);text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:500}
-  td{padding:10px 14px;border-bottom:1px solid var(--line)}
-  tr:last-child td{border-bottom:none}
-  .pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px}
-  .pill.ok{background:var(--ok);color:#fff}.pill.forced{background:var(--err);color:#fff}
-  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
-  #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--pri);color:#fff;padding:10px 22px;border-radius:99px;font-size:13px;opacity:0;transition:.3s;pointer-events:none}
-  #toast.show{opacity:1}
+  :root{
+    --bg:#0f1126;--panel:#151832;--card:#1a1e3c;--card2:#20254a;--line:#2a2f55;
+    --txt:#e9ebfb;--dim:#8a90c4;--pri:#5b6cff;--pri2:#8b5cf6;
+    --ok:#34c27a;--err:#ef6461;--amber:#f0b35a;--cyan:#38bdf8;--radius:14px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:#333a6b transparent}
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-thumb{background:#333a6b;border-radius:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  html,body{height:100%}
+  body{font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:
+    radial-gradient(1200px 500px at 85% -10%,rgba(91,108,255,.14),transparent 60%),
+    radial-gradient(900px 420px at -10% 110%,rgba(139,92,246,.10),transparent 60%),var(--bg);
+    color:var(--txt);min-height:100vh}
+  .mono{font-variant-numeric:tabular-nums}
   .muted{color:var(--dim)}
-  .notes li{margin-left:16px;color:var(--dim);font-size:12px}
+
+  /* ---------- 通用控件 ---------- */
+  input,textarea,select{width:100%;background:#10132b;border:1px solid var(--line);border-radius:9px;color:var(--txt);padding:9px 12px;font-size:13px;outline:none}
+  input:focus,textarea:focus,select:focus{border-color:var(--pri)}
+  ::placeholder{color:#5d6397}
+  input[type=file]{padding:7px 9px}
+  input[type=file]::file-selector-button{background:#242a55;border:1px solid var(--line);border-radius:7px;color:var(--txt);padding:6px 12px;margin-right:10px;cursor:pointer;font-size:12.5px}
+  button{cursor:pointer;border:none;border-radius:9px;padding:9px 16px;font-size:13px;background:var(--pri);color:#fff;transition:.15s}
+  button:hover{filter:brightness(1.1)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim)}
+  button.ghost:hover{color:var(--txt);border-color:#3d4478}
+  button.danger{background:transparent;border:1px solid rgba(239,100,97,.55);color:var(--err)}
+  button.sm{padding:5px 11px;font-size:12px;border-radius:7px}
+  .btn-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+  /* ---------- 登录 ---------- */
+  .login{max-width:400px;margin:16vh auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:34px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+  .login .logo-lg{width:46px;height:46px;border-radius:13px;background:linear-gradient(135deg,var(--pri),var(--pri2));display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;margin-bottom:16px}
+  .login h1{font-size:20px;margin-bottom:6px}
+  .login p{color:var(--dim);font-size:13px;margin-bottom:20px;line-height:1.6}
+  #loginErr{color:var(--err);font-size:12px;margin-top:10px;min-height:16px}
+
+  /* ---------- 布局 ---------- */
+  .shell{display:flex;min-height:100vh}
+  .sidebar{width:230px;flex:none;background:linear-gradient(180deg,var(--panel),#12152c);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;padding:20px 14px;position:fixed;top:0;bottom:0;left:0;z-index:20}
+  .brand{display:flex;gap:11px;align-items:center;padding:2px 8px 20px;border-bottom:1px solid var(--line);margin-bottom:16px}
+  .brand .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--pri),var(--pri2));display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;flex:none}
+  .brand b{font-size:15px;display:block}
+  .brand span{font-size:11px;color:var(--dim);display:block;margin-top:1px}
+  nav{display:flex;flex-direction:column;gap:4px}
+  nav button{display:flex;align-items:center;gap:10px;background:transparent;color:var(--dim);padding:10px 12px;border-radius:9px;font-size:13.5px;text-align:left}
+  nav button svg{width:17px;height:17px;flex:none;opacity:.85}
+  nav button:hover{background:rgba(255,255,255,.04);color:var(--txt);filter:none}
+  nav button.on{background:linear-gradient(90deg,rgba(91,108,255,.22),rgba(139,92,246,.12));color:var(--txt);box-shadow:inset 0 0 0 1px rgba(91,108,255,.35)}
+  .side-foot{margin-top:auto;padding:14px 8px 2px;border-top:1px solid var(--line);font-size:11.5px;color:var(--dim);display:flex;flex-direction:column;gap:9px}
+  .content{flex:1;margin-left:230px;min-width:0}
+  .topbar{position:sticky;top:0;z-index:10;display:flex;align-items:flex-end;gap:16px;padding:20px 30px 16px;
+    background:rgba(15,17,38,.82);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .topbar h1{font-size:19px}
+  .topbar .sub{color:var(--dim);font-size:12px;margin-top:3px}
+  .topbar .actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  main{max-width:1180px;padding:24px 30px 60px}
+
+  /* ---------- 卡片 ---------- */
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:13px;margin-bottom:20px}
+  .card{background:linear-gradient(180deg,var(--card),#171b36);border:1px solid var(--line);border-radius:var(--radius);padding:16px 17px}
+  .card .v{font-size:25px;font-weight:700;letter-spacing:.2px}
+  .card .v small{font-size:13px;font-weight:500;color:var(--dim);margin-left:2px}
+  .card .l{color:var(--dim);font-size:12px;margin-top:3px}
+  .stat-hint{font-size:11px;color:var(--dim);margin-top:6px}
+  .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:13px}
+  .chart-card{background:linear-gradient(180deg,var(--card),#171b36);border:1px solid var(--line);border-radius:var(--radius);padding:15px 16px 10px}
+  .chart-card .ch-head{display:flex;align-items:baseline;gap:10px;margin-bottom:4px}
+  .chart-card .ch-title{font-size:13px;color:var(--dim)}
+  .chart-card .ch-total{font-size:20px;font-weight:700;margin-left:auto}
+  .chart-card canvas{width:100%;height:132px;display:block}
+
+  /* ---------- 表格 ---------- */
+  .table-wrap{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:auto}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  .table-wrap table.wide{min-width:760px}
+  th{color:var(--dim);text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);font-weight:500;white-space:nowrap;background:rgba(255,255,255,.015)}
+  td{padding:11px 14px;border-bottom:1px solid rgba(42,47,85,.7);vertical-align:middle}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.rowclick{cursor:pointer}
+  tbody tr.rowclick:hover{background:rgba(91,108,255,.06)}
+  .pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;line-height:1.7;white-space:nowrap}
+  .pill.ok{background:rgba(52,194,122,.16);color:var(--ok);border:1px solid rgba(52,194,122,.35)}
+  .pill.err{background:rgba(239,100,97,.14);color:var(--err);border:1px solid rgba(239,100,97,.35)}
+  .pill.warn{background:rgba(240,179,90,.13);color:var(--amber);border:1px solid rgba(240,179,90,.35)}
+  .pill.info{background:rgba(56,189,248,.12);color:var(--cyan);border:1px solid rgba(56,189,248,.3)}
+  .pill.dim{background:rgba(138,144,196,.12);color:var(--dim);border:1px solid rgba(138,144,196,.3)}
+  .notes{margin:0;padding-left:16px;color:var(--dim);font-size:12px}
+  .notes li{margin:1px 0}
+  .empty{padding:34px 16px;text-align:center;color:var(--dim);font-size:13px}
+  .empty b{display:block;font-size:22px;margin-bottom:8px;opacity:.5}
+  .sk{height:13px;border-radius:5px;background:linear-gradient(90deg,#232849 25%,#2d3360 50%,#232849 75%);background-size:400% 100%;animation:shimmer 1.2s infinite}
+  @keyframes shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
+  .err-line{color:var(--err);font-size:12px;margin-top:8px}
+
+  /* ---------- 区块 ---------- */
+  .section{border-top:1px dashed rgba(42,47,85,.9);margin-top:24px;padding-top:20px}
+  .section:first-of-type{border-top:none;margin-top:0;padding-top:0}
+  .section h3{font-size:14px;margin-bottom:4px}
+  .section .desc{color:var(--dim);font-size:12px;margin-bottom:12px}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:17px 18px}
+  .panel b{font-size:13.5px}
+  .kv{display:grid;grid-template-columns:96px 1fr;gap:7px 14px;font-size:13px;align-items:baseline}
+  .kv dt{color:var(--dim);font-size:12px}
+  .kv dd{word-break:break-all}
+
+  /* ---------- 抽屉 ---------- */
+  .drawer-mask{position:fixed;inset:0;background:rgba(6,8,20,.55);backdrop-filter:blur(2px);opacity:0;pointer-events:none;transition:.2s;z-index:40}
+  .drawer-mask.show{opacity:1;pointer-events:auto}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(480px,100vw);background:var(--panel);border-left:1px solid var(--line);
+    transform:translateX(102%);transition:.25s cubic-bezier(.2,.8,.2,1);z-index:41;display:flex;flex-direction:column}
+  .drawer.show{transform:translateX(0)}
+  .drawer-head{display:flex;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
+  .drawer-head .avatar{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,var(--pri),var(--pri2));display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;flex:none}
+  .drawer-head h2{font-size:16px}
+  .drawer-head .sub{color:var(--dim);font-size:12px;margin-top:2px}
+  .drawer-head .x{margin-left:auto;background:transparent;border:none;color:var(--dim);font-size:20px;padding:4px 8px}
+  .drawer-body{padding:18px 20px 40px;overflow:auto;flex:1}
+  .drawer h4{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px;margin:20px 0 9px}
+  .drawer h4:first-child{margin-top:0}
+  .ledger-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px dashed rgba(42,47,85,.8);font-size:12.5px}
+  .ledger-row:last-child{border-bottom:none}
+  .ledger-row .amt{font-weight:600;min-width:78px;text-align:right}
+  .plus{color:var(--ok)}.minus{color:var(--err)}
+  .progress{height:6px;background:#10132b;border-radius:4px;overflow:hidden;margin-top:6px}
+  .progress i{display:block;height:100%;background:linear-gradient(90deg,var(--pri),var(--pri2));border-radius:4px}
+  .plan-row{padding:9px 0;border-bottom:1px dashed rgba(42,47,85,.8);font-size:12.5px}
+  .plan-row:last-child{border-bottom:none}
+
+  /* ---------- 确认弹窗 ---------- */
+  .modal-mask{position:fixed;inset:0;background:rgba(6,8,20,.6);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
+  .modal-mask.show{display:flex}
+  .modal{width:min(420px,100%);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,.5)}
+  .modal h3{font-size:15px;margin-bottom:9px}
+  .modal p{color:var(--dim);font-size:13px;line-height:1.7;white-space:pre-line}
+  .modal .m-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:20px}
+
+  /* ---------- toast ---------- */
+  #toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%) translateY(10px);background:#242a55;border:1px solid #3a4180;color:#fff;
+    padding:10px 22px;border-radius:99px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;z-index:80;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  @media (max-width:920px){
+    .shell{display:block}
+    .sidebar{position:static;width:auto;flex-direction:row;align-items:center;padding:12px 16px;gap:8px;flex-wrap:wrap}
+    .brand{padding:0;border:none;margin:0 8px 0 0}
+    .brand span{display:none}
+    nav{flex-direction:row;flex-wrap:wrap;flex:1;min-width:0}
+    nav button{white-space:nowrap;padding:8px 11px}
+    .side-foot{display:none}
+    .content{margin-left:0}
+    .topbar{padding:14px 18px;position:static;flex-wrap:wrap}
+    .topbar .actions{width:100%;justify-content:flex-start}
+    main{padding:16px 18px 50px}
+    .grid-2{grid-template-columns:1fr}
+  }
 </style>
 </head>
 <body>
 
 <div class="login" id="loginBox">
+  <div class="logo-lg">日</div>
   <h1>日拱 · 管理后台</h1>
-  <p>输入 server/.env 中的 ADMIN_TOKEN</p>
+  <p>输入服务器 <code>server/.env</code> 中的 ADMIN_TOKEN。令牌只保存在本机浏览器。</p>
   <input type="password" id="tokenInput" placeholder="管理员令牌" autofocus>
-  <button onclick="doLogin()">进入</button>
-  <div id="loginErr" style="color:var(--err);font-size:12px;margin-top:10px"></div>
+  <button style="width:100%;margin-top:2px" onclick="doLogin()">进入后台</button>
+  <div id="loginErr"></div>
 </div>
 
-<div id="app" style="display:none">
-  <header>
-    <h1>日拱 · 管理后台</h1>
-    <span class="sp"></span>
-    <span class="muted" id="srvInfo"></span>
-    <button class="ghost" onclick="logout()">退出</button>
-  </header>
-  <nav>
-    <a data-tab="overview" class="on">概览</a>
-    <a data-tab="users">用户</a>
-    <a data-tab="usage">AI 用量</a>
-    <a data-tab="releases">版本发布</a>
-  </nav>
-  <main>
-    <section id="tab-overview"><div class="cards" id="statCards"></div></section>
+<div class="shell" id="app" style="display:none">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">日</div>
+      <div><b>日拱</b><span>管理后台</span></div>
+    </div>
+    <nav id="nav">
+      <button data-tab="overview" class="on">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        概览</button>
+      <button data-tab="users">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.6c2.7.2 4.8 1.9 5.5 4.9"/></svg>
+        用户</button>
+      <button data-tab="ai">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8z"/><path d="M18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg>
+        AI 运维</button>
+      <button data-tab="releases">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.5 8.2L12 13l8.5-4.8M12 13v8"/></svg>
+        版本发布</button>
+      <button data-tab="system">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l2.5-7 4 14 2.5-7H21"/></svg>
+        系统状态</button>
+    </nav>
+    <div class="side-foot">
+      <span id="srvHost">—</span>
+      <button class="ghost sm" onclick="logout()">退出登录</button>
+    </div>
+  </aside>
 
-    <section id="tab-users" style="display:none">
-      <div class="row"><button class="ghost" onclick="loadUsers()">刷新</button></div>
-      <table><thead><tr><th>用户名</th><th>邮箱</th><th>设备</th><th>任务</th><th>专注记录</th><th>注册时间</th><th></th></tr></thead>
-      <tbody id="userRows"></tbody></table>
-    </section>
+  <div class="content">
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle">概览</h1>
+        <div class="sub" id="pageSub"></div>
+      </div>
+      <div class="actions" id="pageActions"></div>
+    </header>
+    <main>
+      <section id="tab-overview">
+        <div class="cards" id="statCards"></div>
+        <div class="charts" id="charts">
+          <div class="chart-card"><div class="ch-head"><span class="ch-title">新增用户</span><span class="ch-total" id="chTotal-users">—</span></div><canvas id="ch-users"></canvas></div>
+          <div class="chart-card"><div class="ch-head"><span class="ch-title">日活跃用户</span><span class="ch-total" id="chTotal-active">—</span></div><canvas id="ch-active"></canvas></div>
+          <div class="chart-card"><div class="ch-head"><span class="ch-title">每日专注分钟</span><span class="ch-total" id="chTotal-focus">—</span></div><canvas id="ch-focus"></canvas></div>
+          <div class="chart-card"><div class="ch-head"><span class="ch-title">AI tokens</span><span class="ch-total" id="chTotal-ai">—</span></div><canvas id="ch-ai"></canvas></div>
+        </div>
+      </section>
 
-    <section id="tab-usage" style="display:none">
-      <div class="row">
-        <button id="usage7" class="ghost" onclick="loadUsage(7)">近 7 天</button>
-        <button id="usage30" class="ghost" onclick="loadUsage(30)">近 30 天</button>
-      </div>
-      <div class="cards" id="usageCards"></div>
-      <h3 style="font-size:14px;margin:0 0 10px">按用户</h3>
-      <table style="margin-bottom:24px">
-        <thead><tr><th>用户名</th><th>总 tokens</th><th>prompt / completion</th><th>调用次数</th><th>最后调用</th></tr></thead>
-        <tbody id="usageUserRows"></tbody>
-      </table>
-      <h3 style="font-size:14px;margin:0 0 10px">按功能</h3>
-      <table style="margin-bottom:24px">
-        <thead><tr><th>功能</th><th>总 tokens</th><th>prompt / completion</th><th>调用次数</th></tr></thead>
-        <tbody id="usageFeatureRows"></tbody>
-      </table>
-      <h3 style="font-size:14px;margin:0 0 10px">按来源</h3>
-      <table id="usage-by-source" style="margin-bottom:12px">
-        <thead><tr><th>来源</th><th>Tokens</th><th>调用次数</th></tr></thead>
-        <tbody></tbody>
-      </table>
-      <p class="muted" style="font-size:12px;margin-bottom:24px">自带 Key 用户数：<span id="usage-byok-users">0</span></p>
-      <h3 style="font-size:14px;margin:0 0 10px">手动调整额度</h3>
-      <p class="muted" style="font-size:12px;margin-bottom:10px">按用户名给备考者发放或扣减 AI 额度，单位 token，负数扣减；余额不会被扣成负数。</p>
-      <div class="row">
-        <input id="quota-username" placeholder="用户名" style="width:180px" />
-        <input id="quota-delta" type="number" placeholder="增减 token（负数扣减）" style="width:220px" />
-        <input id="quota-note" placeholder="备注" maxlength="64" style="width:260px" />
-        <button id="quota-submit">提交</button>
-      </div>
-      <p id="quota-result" class="muted" style="font-size:12px"></p>
-    </section>
+      <section id="tab-users" style="display:none">
+        <div class="table-wrap">
+          <table class="wide">
+            <thead><tr><th>用户</th><th>邮箱</th><th>AI 余额</th><th>设备 / 任务 / 专注</th><th>当前计划</th><th>最后活跃</th><th>注册时间</th><th></th></tr></thead>
+            <tbody id="userRows"></tbody>
+          </table>
+        </div>
+        <p class="muted" style="font-size:12px;margin-top:10px" id="userHint"></p>
+      </section>
 
-    <section id="tab-releases" style="display:none">
-      <div class="card" style="margin-bottom:16px">
-        <b style="font-size:14px">发布新版本</b>
-        <p class="muted" style="margin-top:6px;font-size:12px">
-          选择 release APK 即可，版本号从包内自动读取。请始终使用同一个发布签名，否则已安装用户无法覆盖升级。
-        </p>
-        <div class="row" style="margin-top:12px">
-          <input type="file" id="vFile" accept=".apk">
-          <input id="vForced" type="checkbox" style="width:16px"><label for="vForced" class="muted">强制更新</label>
+      <section id="tab-ai" style="display:none">
+        <div class="section">
+          <h3>用量总览</h3>
+          <div class="desc">站长模型与用户自带 Key 的 AI 调用统计（东八区自然日）。</div>
+          <div class="cards" id="usageCards"></div>
+          <div class="grid-2">
+            <div class="table-wrap"><table>
+              <thead><tr><th>用户</th><th>tokens</th><th>调用</th><th>最后调用</th></tr></thead>
+              <tbody id="usageUserRows"></tbody></table></div>
+            <div class="table-wrap"><table>
+              <thead><tr><th>功能</th><th>tokens</th><th>调用</th></tr></thead>
+              <tbody id="usageFeatureRows"></tbody></table></div>
+          </div>
+          <p class="muted" style="font-size:12px;margin-top:10px">来源：<span id="usageSource"></span></p>
         </div>
-        <textarea id="vNotes" rows="2" placeholder="更新说明,每行一条"></textarea>
-        <div style="margin-top:12px">
-          <button id="vUploadBtn" onclick="uploadRelease()">上传发布</button>
-          <span id="vStatus" class="muted" style="margin-left:10px"></span>
+
+        <div class="section">
+          <h3>计划生成任务 <span id="jobRunningPill"></span></h3>
+          <div class="desc">进程内任务，运行中实时刷新；已结束任务保留约 30 分钟（含失败原因）。</div>
+          <div class="table-wrap"><table class="wide">
+            <thead><tr><th>用户</th><th>状态</th><th>进度</th><th>耗时</th><th>说明</th></tr></thead>
+            <tbody id="jobRows"></tbody></table></div>
         </div>
-        <div id="vProgressWrap" style="display:none;margin-top:10px;height:6px;background:#12142a;border-radius:4px;overflow:hidden">
-          <div id="vProgress" style="height:100%;width:0;background:var(--pri);transition:width .2s"></div>
+
+        <div class="section">
+          <h3>额度流水</h3>
+          <div class="desc">余额从哪来、扣到哪去。可按用户名与原因筛选。</div>
+          <div class="btn-row" style="margin-bottom:12px">
+            <input id="ledger-username" placeholder="用户名（留空 = 全部）" style="width:200px">
+            <select id="ledger-reason" style="width:150px">
+              <option value="">全部原因</option>
+              <option value="welcome">欢迎额度</option>
+              <option value="checkin">签到</option>
+              <option value="consume">消耗</option>
+              <option value="admin">管理员调整</option>
+            </select>
+            <select id="ledger-days" style="width:120px">
+              <option value="7">近 7 天</option>
+              <option value="30" selected>近 30 天</option>
+              <option value="90">近 90 天</option>
+            </select>
+            <button class="ghost" onclick="loadLedger()">查询</button>
+          </div>
+          <div class="table-wrap"><table class="wide">
+            <thead><tr><th>时间</th><th>用户</th><th>增减</th><th>原因</th><th>备注</th><th>余额</th></tr></thead>
+            <tbody id="ledgerRows"></tbody></table></div>
         </div>
-      </div>
-      <table><thead><tr><th>版本</th><th>大小</th><th>说明</th><th>类型</th><th>发布时间</th><th></th></tr></thead>
-      <tbody id="relRows"></tbody></table>
-    </section>
-  </main>
+
+        <div class="section">
+          <h3>手动调整额度</h3>
+          <div class="desc">按用户名发放或扣减 AI 额度，单位 token，负数扣减；余额不会被扣成负数。</div>
+          <div class="btn-row">
+            <input id="quota-username" placeholder="用户名" style="width:170px">
+            <input id="quota-delta" type="number" placeholder="增减 token（负数扣减）" style="width:210px">
+            <input id="quota-note" placeholder="备注（可选）" maxlength="64" style="width:220px">
+            <button id="quota-submit">提交</button>
+          </div>
+          <p id="quota-result" class="muted" style="font-size:12px;margin-top:8px"></p>
+        </div>
+      </section>
+
+      <section id="tab-releases" style="display:none">
+        <div class="card" style="margin-bottom:16px">
+          <b style="font-size:14px">发布新版本</b>
+          <p class="muted" style="margin-top:6px;font-size:12px;line-height:1.7">
+            选择 release APK 即可，版本号从包内自动读取。请始终使用同一个发布签名，否则已安装用户无法覆盖升级。
+          </p>
+          <div class="btn-row" style="margin-top:13px">
+            <input type="file" id="vFile" accept=".apk" style="width:auto">
+            <label class="muted" style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+              <input id="vForced" type="checkbox" style="width:16px;height:16px">强制更新</label>
+          </div>
+          <textarea id="vNotes" rows="2" placeholder="更新说明，每行一条" style="margin-top:12px"></textarea>
+          <div class="btn-row" style="margin-top:12px">
+            <button id="vUploadBtn" onclick="uploadRelease()">上传发布</button>
+            <span id="vStatus" class="muted" style="font-size:12px"></span>
+          </div>
+          <div id="vProgressWrap" style="display:none;margin-top:12px;height:6px;background:#10132b;border-radius:4px;overflow:hidden">
+            <div id="vProgress" style="height:100%;width:0;background:linear-gradient(90deg,var(--pri),var(--pri2));transition:width .2s"></div>
+          </div>
+        </div>
+        <div class="table-wrap"><table class="wide">
+          <thead><tr><th>版本</th><th>大小</th><th>说明</th><th>类型</th><th>SHA-256</th><th>发布时间</th><th></th></tr></thead>
+          <tbody id="relRows"></tbody></table></div>
+      </section>
+
+      <section id="tab-system" style="display:none">
+        <div class="cards" id="sysCards"></div>
+        <div class="grid-2" style="margin-bottom:18px">
+          <div class="panel"><b>AI 与邮件开关</b><div class="kv" id="sysFlags" style="margin-top:12px"></div></div>
+          <div class="panel"><b>最新版本健康检查</b><div class="kv" id="sysRelease" style="margin-top:12px"></div></div>
+        </div>
+        <div class="section">
+          <h3>数据库行数</h3>
+          <div class="desc">软删业务表只统计未删除行。</div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>表</th><th>行数</th></tr></thead>
+            <tbody id="sysDbRows"></tbody></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="drawer-mask" id="drawerMask" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div class="avatar" id="drawerAvatar">—</div>
+    <div><h2 id="drawerName">用户详情</h2><div class="sub" id="drawerSub"></div></div>
+    <button class="x" onclick="closeDrawer()">×</button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <h3 id="modalTitle">确认操作</h3>
+    <p id="modalText"></p>
+    <div class="m-actions">
+      <button class="ghost" onclick="modalResolve(false)">取消</button>
+      <button class="danger" id="modalOk" onclick="modalResolve(true)">确认</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast"></div>
@@ -131,79 +366,394 @@
 <script>
 const API = location.origin + '/api/v1'
 let ADMIN = localStorage.getItem('admin_token') || ''
+let currentTab = 'overview'
+let dashDays = 30
+let usageDays = 30
+let usersQuery = ''
+let usersData = []
+let releasesData = []
+let dashData = null
+const loaded = {}
+let jobsTimer = null
+let drawerGuid = null
 
 const $ = s => document.querySelector(s)
-const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200) }
-const fmtT = t => new Date(t).toLocaleString('zh-CN', {hour12:false})
-const fmtMB = b => (b/1048576).toFixed(2) + ' MB'
+const toast = (m, ms = 2200) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), ms) }
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
 const fmtNum = n => Number(n || 0).toLocaleString('zh-CN')
-let usageDays = 30
-const featureLabel = f => ({
-  interview:'备考面谈', adjust_intent:'行程理解', adjust_plan:'行程重排',
-  plan_generate:'计划骨架', plan_refine:'阶段细化', plan_critic:'计划评审',
-  plan_document:'长文档生成', timetable_ocr:'课表识别'
-}[f] || f)
+const fmtT = t => t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '—'
+const fmtDate = t => t ? new Date(t).toLocaleDateString('zh-CN') : '—'
+const fmtMB = b => (b / 1048576).toFixed(2) + ' MB'
+const fmtDur = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + ' 小时 ' + m + ' 分' : m + ' 分 ' + (s % 60) + ' 秒' }
+const fmtAgo = t => { if (!t) return '—'; const d = Date.now() - t; if (d < 60000) return '刚刚'; if (d < 3600000) return Math.floor(d / 60000) + ' 分钟前'; if (d < 86400000) return Math.floor(d / 3600000) + ' 小时前'; return Math.floor(d / 86400000) + ' 天前' }
+const featureLabel = f => ({ interview:'备考面谈', adjust_intent:'行程理解', adjust_plan:'行程重排', plan_generate:'计划骨架', plan_refine:'阶段细化', plan_critic:'计划评审', plan_document:'长文档生成', timetable_ocr:'课表识别' }[f] || f)
+const reasonLabel = r => ({ welcome:'欢迎额度', checkin:'签到', consume:'消耗', admin:'管理员调整' }[r] || r)
+const planStatus = s => ({ active:'进行中', draft:'草稿', archived:'已归档' }[s] || s)
+const planPill = s => s === 'active' ? 'ok' : s === 'draft' ? 'warn' : 'dim'
+const jobStatus = s => ({ running:'运行中', done:'完成', failed:'失败' }[s] || s)
 
 async function api(path, opt = {}) {
   const r = await fetch(API + path, {
     ...opt,
-    headers: {'Content-Type':'application/json','X-Admin-Token':ADMIN, ...(opt.headers||{})},
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Token': ADMIN, ...(opt.headers || {}) },
   })
   if (r.status === 403) { logout(); throw new Error('令牌无效') }
-  if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(()=>({message:'请求失败'}))).message)
+  if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({ message: '请求失败' }))).message)
   return r.status === 204 ? null : r.json()
 }
 
-// ---- 登录 ----
+/* ---------------- 登录 ---------------- */
 async function doLogin() {
   ADMIN = $('#tokenInput').value.trim()
   if (!ADMIN) return
-  try { await api('/admin/stats'); localStorage.setItem('admin_token', ADMIN); enter() }
-  catch { $('#loginErr').textContent = '令牌无效,请检查 server/.env 的 ADMIN_TOKEN' }
+  try {
+    await api('/admin/stats')
+    localStorage.setItem('admin_token', ADMIN)
+    enter()
+  } catch {
+    $('#loginErr').textContent = '令牌无效，请检查服务器 .env 的 ADMIN_TOKEN'
+  }
 }
 function logout() { localStorage.removeItem('admin_token'); location.reload() }
+
+const TABS = {
+  overview: { title: '概览', sub: '运营数据与近 30 天趋势一览' },
+  users: { title: '用户', sub: '搜索、查看详情与管理备考者' },
+  ai: { title: 'AI 运维', sub: '用量、额度流水与计划生成监控' },
+  releases: { title: '版本发布', sub: 'OTA 上传与发布历史' },
+  system: { title: '系统状态', sub: '服务运行、开关与数据健康' },
+}
+
 async function enter() {
-  $('#loginBox').style.display = 'none'; $('#app').style.display = ''
-  $('#srvInfo').textContent = location.host
-  document.querySelectorAll('nav a').forEach(a => a.onclick = () => switchTab(a.dataset.tab))
-  await Promise.all([loadStats(), loadUsers(), loadReleases(), loadUsage()])
+  $('#loginBox').style.display = 'none'
+  $('#app').style.display = ''
+  $('#srvHost').textContent = location.host
+  document.querySelectorAll('#nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab))
+  switchTab('overview')
+  jobsTimer = setInterval(() => { if (currentTab === 'ai' && !document.hidden) loadJobs(true) }, 10000)
 }
+
 function switchTab(name) {
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === name))
-  ;['overview','users','releases','usage'].forEach(t => $('#tab-' + t).style.display = t === name ? '' : 'none')
+  currentTab = name
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name))
+  ;['overview', 'users', 'ai', 'releases', 'system'].forEach(t => $('#tab-' + t).style.display = t === name ? '' : 'none')
+  $('#pageTitle').textContent = TABS[name].title
+  $('#pageSub').textContent = TABS[name].sub
+  renderActions(name)
+  if (!loaded[name]) {
+    loaded[name] = true
+    ;({ overview: loadOverview, users: loadUsers, ai: loadAi, releases: loadReleases, system: loadSystem })[name]()
+  } else if (name === 'overview') {
+    drawOverviewCharts()
+  }
 }
 
-// ---- 概览 ----
-async function loadStats() {
-  const s = await api('/admin/stats')
-  const items = [
-    ['用户', s.users], ['在线设备', s.devices], ['科目', s.subjects],
-    ['任务', s.tasks], ['专注记录', s.sessions], ['累计专注', Math.round(s.totalFocusMinutes/60) + ' h'],
+function renderActions(name) {
+  const range = (cur, fn) => `
+    <button class="ghost sm ${cur === 7 ? 'on' : ''}" style="${cur === 7 ? 'border-color:var(--pri);color:var(--txt)' : ''}" onclick="${fn}(7)">7 天</button>
+    <button class="ghost sm" style="${cur === 30 ? 'border-color:var(--pri);color:var(--txt)' : ''}" onclick="${fn}(30)">30 天</button>
+    <button class="ghost sm" style="${cur === 90 ? 'border-color:var(--pri);color:var(--txt)' : ''}" onclick="${fn}(90)">90 天</button>`
+  const map = {
+    overview: () => range(dashDays, 'setDashDays') + '<button class="ghost sm" onclick="loadOverview(true)">刷新</button>',
+    users: () => `<input id="userSearch" placeholder="搜索用户名 / 邮箱 / 昵称" style="width:230px" value="${esc(usersQuery)}">
+      <button class="ghost sm" onclick="exportUsers()">导出 CSV</button>
+      <button class="ghost sm" onclick="loadUsers()">刷新</button>`,
+    ai: () => range(usageDays, 'setUsageDays') + '<button class="ghost sm" onclick="loadAi(true)">刷新</button>',
+    releases: () => '<button class="ghost sm" onclick="loadReleases()">刷新</button>',
+    system: () => '<button class="ghost sm" onclick="loadSystem()">刷新</button>',
+  }
+  $('#pageActions').innerHTML = map[name]()
+  if (name === 'users') {
+    const input = $('#userSearch')
+    input.value = usersQuery
+    let timer = null
+    input.addEventListener('input', () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => { usersQuery = input.value.trim(); loadUsers() }, 300)
+    })
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { usersQuery = input.value.trim(); loadUsers() } })
+  }
+}
+
+/* ---------------- 概览 ---------------- */
+function setDashDays(days) { dashDays = days; renderActions('overview'); loadOverview(true) }
+
+async function loadOverview(force) {
+  if (!force && dashData) { renderOverview(); return }
+  $('#statCards').innerHTML = Array.from({ length: 6 }, () => '<div class="card"><div class="sk" style="width:60%;height:22px"></div><div class="sk" style="width:40%;margin-top:8px"></div></div>').join('')
+  try {
+    const [stats, dash] = await Promise.all([api('/admin/stats'), api('/admin/dashboard?days=' + dashDays)])
+    dashData = dash
+    const items = [
+      ['用户', stats.users], ['在线设备', stats.devices], ['科目', stats.subjects],
+      ['任务', stats.tasks], ['专注记录', stats.sessions], ['累计专注', (stats.totalFocusMinutes / 60).toFixed(1) + ' h'],
+    ]
+    $('#statCards').innerHTML = items.map(([l, v]) => `<div class="card"><div class="v mono">${v}</div><div class="l">${l}</div></div>`).join('')
+    renderOverview()
+  } catch (err) { toast('加载失败: ' + err.message) }
+}
+
+function renderOverview() {
+  drawOverviewCharts()
+  $('#pageSub').textContent = `运营数据与近 ${dashDays} 天趋势一览`
+}
+
+function drawOverviewCharts() {
+  if (!dashData) return
+  const s = dashData.series
+  const dates = s.map(d => d.date.slice(5))
+  const charts = [
+    ['users', s.map(d => d.newUsers), '#5b6cff', dashData.totals.newUsers],
+    ['active', s.map(d => d.activeUsers), '#38bdf8', Math.max(...s.map(d => d.activeUsers), 0)],
+    ['focus', s.map(d => d.focusMinutes), '#34c27a', dashData.totals.focusMinutes],
+    ['ai', s.map(d => d.aiTokens), '#f0b35a', dashData.totals.aiTokens],
   ]
-  $('#statCards').innerHTML = items.map(([l, v]) => `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')
+  for (const [id, values, color, total] of charts) {
+    $('#chTotal-' + id).textContent = id === 'focus' ? fmtNum(total) + ' 分钟' : fmtNum(total)
+    drawLineChart($('#ch-' + id), values, color, dates)
+  }
 }
 
-// ---- 用户 ----
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`
+}
+
+function drawLineChart(canvas, values, color, labels) {
+  const dpr = window.devicePixelRatio || 1
+  const w = canvas.clientWidth || 320
+  const h = canvas.clientHeight || 132
+  canvas.width = w * dpr
+  canvas.height = h * dpr
+  const ctx = canvas.getContext('2d')
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, w, h)
+  if (!values.length) return
+  const pad = { l: 6, r: 6, t: 12, b: 20 }
+  const iw = w - pad.l - pad.r
+  const ih = h - pad.t - pad.b
+  const max = Math.max(1, ...values)
+  const x = i => pad.l + (values.length > 1 ? i * iw / (values.length - 1) : iw / 2)
+  const y = v => pad.t + ih - v / max * ih
+  ctx.strokeStyle = 'rgba(255,255,255,.055)'
+  ctx.lineWidth = 1
+  for (let g = 0; g <= 3; g++) {
+    const gy = pad.t + ih * g / 3
+    ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(w - pad.r, gy); ctx.stroke()
+  }
+  ctx.beginPath()
+  values.forEach((v, i) => i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v)))
+  ctx.lineTo(x(values.length - 1), pad.t + ih)
+  ctx.lineTo(x(0), pad.t + ih)
+  ctx.closePath()
+  const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ih)
+  grad.addColorStop(0, hexA(color, .30)); grad.addColorStop(1, hexA(color, 0))
+  ctx.fillStyle = grad; ctx.fill()
+  ctx.beginPath()
+  values.forEach((v, i) => i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v)))
+  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke()
+  const li = values.length - 1
+  ctx.beginPath(); ctx.arc(x(li), y(values[li]), 3, 0, Math.PI * 2)
+  ctx.fillStyle = color; ctx.fill()
+  ctx.fillStyle = 'rgba(138,144,196,.9)'
+  ctx.font = '10px "Segoe UI",sans-serif'
+  ctx.textBaseline = 'bottom'
+  if (labels && labels.length) {
+    ctx.textAlign = 'left'; ctx.fillText(labels[0], pad.l, h - 4)
+    ctx.textAlign = 'center'
+    if (labels.length > 2) ctx.fillText(labels[Math.floor(labels.length / 2)], w / 2, h - 4)
+    ctx.textAlign = 'right'; ctx.fillText(labels[labels.length - 1], w - pad.r, h - 4)
+  }
+}
+
+let resizeTimer = null
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => { if (currentTab === 'overview') drawOverviewCharts() }, 200)
+})
+
+/* ---------------- 用户 ---------------- */
 async function loadUsers() {
-  const { users } = await api('/admin/users')
-  $('#userRows').innerHTML = users.map(u => `<tr>
-    <td><b>${esc(u.username)}</b></td><td>${esc(u.email || '—')}</td>
-    <td>${u.devices}</td><td>${u.tasks}</td><td>${u.sessions}</td>
-    <td class="muted">${fmtT(u.createdAt)}</td>
-    <td><button class="danger" onclick="delUser('${u.guid}','${esc(u.username)}')">删除</button></td>
-  </tr>`).join('') || '<tr><td colspan="7" class="muted">暂无用户</td></tr>'
-}
-async function delUser(guid, name) {
-  if (!confirm(`删除用户「${name}」?\n其全部数据(设备/任务/专注记录)将一并清除,不可恢复`)) return
-  await api('/admin/users/' + guid, {method:'DELETE'})
-  toast('已删除'); loadStats(); loadUsers()
+  $('#userRows').innerHTML = '<tr><td colspan="8"><div class="sk" style="margin:6px 0"></div><div class="sk" style="margin:6px 0;width:80%"></div></td></tr>'
+  try {
+    const q = usersQuery ? '?q=' + encodeURIComponent(usersQuery) : ''
+    const { users } = await api('/admin/users' + q)
+    usersData = users
+    $('#userRows').innerHTML = users.map(u => `<tr class="rowclick" data-guid="${esc(u.guid)}">
+      <td><b>${esc(u.username)}</b>${u.nickname ? ' <span class="muted">' + esc(u.nickname) + '</span>' : ''}</td>
+      <td class="muted">${esc(u.email || '—')}</td>
+      <td class="mono">${fmtNum(u.aiQuotaBalance)}</td>
+      <td class="mono muted">${u.devices} / ${u.tasks} / ${u.sessions}</td>
+      <td>${u.planTitle ? esc(u.planTitle) + ' <span class="pill ' + planPill(u.planStatus) + '">' + esc(planStatus(u.planStatus)) + '</span>' : '<span class="muted">—</span>'}</td>
+      <td class="muted" title="${fmtT(u.lastActiveAt)}">${fmtAgo(u.lastActiveAt)}</td>
+      <td class="muted">${fmtDate(u.createdAt)}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="ghost sm" data-act="detail">详情</button>
+        <button class="danger sm" data-act="del">删除</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="8"><div class="empty"><b>⌕</b>没有匹配的用户</div></td></tr>'
+    $('#userHint').textContent = `共 ${users.length} 位用户${usersQuery ? '（搜索：' + usersQuery + '）' : ''}${users.length >= 500 ? '，仅显示最近 500 位' : ''}`
+  } catch (err) { toast('加载失败: ' + err.message) }
 }
 
-// ---- AI 用量 ----
-async function loadUsage(days = usageDays) {
+$('#userRows').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-guid]')
+  if (!tr) return
+  const guid = tr.dataset.guid
+  const act = e.target.closest('[data-act]')?.dataset.act
+  if (act === 'del') { delUser(guid); return }
+  openUser(guid)
+})
+
+async function delUser(guid) {
+  const u = usersData.find(x => x.guid === guid)
+  const ok = await askConfirm(`删除用户「${u ? u.username : guid}」？\n其全部数据（设备 / 任务 / 计划 / 专注记录 / 额度流水）将一并清除，不可恢复。`)
+  if (!ok) return
+  try {
+    await api('/admin/users/' + guid, { method: 'DELETE' })
+    toast('已删除')
+    if (drawerGuid === guid) closeDrawer()
+    loadUsers(); loadOverview(true)
+  } catch (err) { toast('删除失败: ' + err.message) }
+}
+
+function exportUsers() {
+  if (!usersData.length) return toast('没有可导出的数据')
+  const head = ['username', 'nickname', 'email', 'aiQuotaBalance', 'devices', 'tasks', 'sessions', 'planTitle', 'planStatus', 'lastActiveAt', 'createdAt', 'guid']
+  const cell = v => {
+    let s = String(v ?? '')
+    if (/^[=+\-@]/.test(s)) s = "'" + s
+    return '"' + s.replace(/"/g, '""') + '"'
+  }
+  const lines = [head.join(',')].concat(usersData.map(u => [u.username, u.nickname, u.email, u.aiQuotaBalance, u.devices, u.tasks, u.sessions, u.planTitle, u.planStatus, u.lastActiveAt ? new Date(u.lastActiveAt).toISOString() : '', new Date(u.createdAt).toISOString(), u.guid].map(cell).join(',')))
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'rigong-users-' + new Date().toISOString().slice(0, 10) + '.csv'
+  a.click()
+  URL.revokeObjectURL(a.href)
+  toast('已导出 ' + usersData.length + ' 位用户')
+}
+
+/* ---------------- 用户详情抽屉 ---------------- */
+function openDrawer() { $('#drawerMask').classList.add('show'); $('#drawer').classList.add('show') }
+function closeDrawer() { $('#drawerMask').classList.remove('show'); $('#drawer').classList.remove('show'); drawerGuid = null }
+
+async function openUser(guid) {
+  drawerGuid = guid
+  openDrawer()
+  $('#drawerAvatar').textContent = '…'
+  $('#drawerName').textContent = '加载中'
+  $('#drawerSub').textContent = ''
+  $('#drawerBody').innerHTML = '<div class="sk" style="margin:10px 0"></div><div class="sk" style="margin:10px 0;width:70%"></div><div class="sk" style="margin:22px 0"></div><div class="sk" style="margin:10px 0;width:85%"></div>'
+  try {
+    const d = await api('/admin/users/' + guid)
+    if (drawerGuid !== guid) return
+    renderUserDrawer(d)
+  } catch (err) {
+    $('#drawerBody').innerHTML = '<p class="err-line">加载失败：' + esc(err.message) + '</p>'
+  }
+}
+
+function renderUserDrawer(d) {
+  const u = d.user
+  $('#drawerAvatar').textContent = (u.nickname || u.username || '?').slice(0, 1).toUpperCase()
+  $('#drawerName').textContent = u.username + (u.nickname ? ' · ' + u.nickname : '')
+  $('#drawerSub').textContent = (u.email || '未绑定邮箱') + (u.emailVerified ? '（已验证）' : '')
+  const daysToExam = d.profile ? Math.ceil((d.profile.examDate - Date.now()) / 86400000) : null
+  const profile = d.profile ? `
+    <dl class="kv">
+      <dt>目标类型</dt><dd>${esc(d.profile.targetType)}</dd>
+      <dt>考试日期</dt><dd>${fmtDate(d.profile.examDate)}${daysToExam != null ? ' <span class="muted">（' + (daysToExam >= 0 ? '还有 ' + daysToExam + ' 天' : '已过 ' + (-daysToExam) + ' 天') + '）</span>' : ''}</dd>
+      <dt>每日时长</dt><dd>${d.profile.dailyMinutes} 分钟</dd>
+      <dt>基础情况</dt><dd>${esc(d.profile.foundation || '—')}</dd>
+      <dt>问卷完成</dt><dd>${d.profile.onboardingDoneAt ? fmtT(d.profile.onboardingDoneAt) : '未完成'}</dd>
+    </dl>` : '<p class="muted" style="font-size:12.5px">尚未完成备考问卷</p>'
+  const plans = d.plans.length ? d.plans.map(p => `
+    <div class="plan-row">
+      <div style="display:flex;gap:8px;align-items:baseline">
+        <b>${esc(p.title)}</b>
+        <span class="pill ${planPill(p.status)}">${planStatus(p.status)}</span>
+        <span class="muted" style="margin-left:auto;font-size:11.5px">${fmtDate(p.startDate)} → ${fmtDate(p.examDate)}</span>
+      </div>
+      <div class="progress"><i style="width:${p.totalItems ? Math.round(p.doneItems * 100 / p.totalItems) : 0}%"></i></div>
+      <div class="muted" style="font-size:11px;margin-top:4px">${p.doneItems} / ${p.totalItems} 项完成${p.source === 'ai' ? ' · AI 生成' : ''} · v${p.version}</div>
+    </div>`).join('') : '<p class="muted" style="font-size:12.5px">暂无计划</p>'
+  const ledger = d.quotaLedger.length ? d.quotaLedger.map(r => `
+    <div class="ledger-row">
+      <span class="amt ${r.delta >= 0 ? 'plus' : 'minus'}">${r.delta >= 0 ? '+' : ''}${fmtNum(r.delta)}</span>
+      <span>${reasonLabel(r.reason)}${r.refId ? ' <span class="muted">· ' + esc(r.refId) + '</span>' : ''}</span>
+      <span class="muted" style="margin-left:auto;font-size:11.5px">余 ${fmtNum(r.balanceAfter)}</span>
+      <span class="muted" style="font-size:11px;min-width:86px;text-align:right">${fmtT(r.createdAt)}</span>
+    </div>`).join('') : '<p class="muted" style="font-size:12.5px">暂无流水</p>'
+  const devices = d.devices.length ? d.devices.map(x => `
+    <div class="ledger-row">
+      <span>${esc(x.name)} <span class="muted">· ${esc(x.platform)}</span></span>
+      <span class="muted" style="margin-left:auto;font-size:11.5px">${esc(x.lastIp || '')} · ${fmtAgo(x.lastActiveAt)}</span>
+    </div>`).join('') : '<p class="muted" style="font-size:12.5px">无设备记录</p>'
+
+  $('#drawerBody').innerHTML = `
+    <h4>基本信息</h4>
+    <dl class="kv">
+      <dt>用户 GUID</dt><dd class="mono" style="font-size:11.5px">${esc(u.guid)} <button class="ghost sm" onclick="copyText('${esc(u.guid)}')">复制</button></dd>
+      <dt>注册时间</dt><dd>${fmtT(u.createdAt)}</dd>
+      <dt>最后活跃</dt><dd>${fmtAgo(d.lastActiveAt)}</dd>
+      <dt>AI 余额</dt><dd><b>${fmtNum(u.aiQuotaBalance)}</b> tokens · 近 7 日签到 ${d.recentCheckins} 次</dd>
+      <dt>协议版本</dt><dd>${esc(u.acceptedPolicyVersion || '—')}</dd>
+    </dl>
+    <h4>备考档案</h4>${profile}
+    <h4>计划（${d.plans.length}）</h4>${plans}
+    <h4>额度流水（近 20 条）</h4>${ledger}
+    <h4>设备（${d.devices.length}）</h4>${devices}
+    <h4>快捷调额度</h4>
+    <div class="btn-row">
+      <input id="d-quota-delta" type="number" placeholder="增减 token，负数扣减" style="width:190px">
+      <input id="d-quota-note" placeholder="备注（可选）" maxlength="64" style="flex:1;min-width:120px">
+      <button onclick="drawerQuota()">提交</button>
+    </div>
+    <p id="d-quota-result" class="muted" style="font-size:12px;margin-top:8px"></p>
+    <h4>危险操作</h4>
+    <button class="danger" onclick="drawerDelUser()">删除该用户及其全部数据</button>
+  `
+}
+
+async function drawerQuota() {
+  if (!drawerGuid) return
+  const delta = Number($('#d-quota-delta').value)
+  const note = $('#d-quota-note').value.trim()
+  const out = $('#d-quota-result')
+  if (!Number.isFinite(delta) || delta === 0) { out.textContent = '请输入非 0 的增减数量'; return }
+  try {
+    const res = await api('/admin/quota', { method: 'POST', body: JSON.stringify({ userGuid: drawerGuid, delta, note }) })
+    out.textContent = `已调整，当前余额 ${fmtNum(res.balance)}`
+    toast('额度已调整')
+    const guid = drawerGuid
+    const d = await api('/admin/users/' + guid)
+    if (drawerGuid === guid) renderUserDrawer(d)
+    loadUsers()
+  } catch (err) { out.textContent = '失败：' + err.message }
+}
+
+async function drawerDelUser() {
+  if (!drawerGuid) return
+  const guid = drawerGuid
+  await delUser(guid)
+}
+
+function copyText(text) {
+  navigator.clipboard?.writeText(text).then(() => toast('已复制'), () => toast('复制失败'))
+}
+
+/* ---------------- AI 运维 ---------------- */
+function setUsageDays(days) { usageDays = days; renderActions('ai'); loadAi(true) }
+
+async function loadAi(force) {
+  if (force) { loaded.ai = true }
+  try { await Promise.all([loadUsage(usageDays), loadJobs(), loadLedger()]) } catch (err) { toast('加载失败: ' + err.message) }
+}
+
+async function loadUsage(days) {
   usageDays = days
-  $('#usage7').className = days === 7 ? '' : 'ghost'
-  $('#usage30').className = days === 30 ? '' : 'ghost'
   const u = await api('/admin/usage?days=' + days)
   const cards = [
     ['总 tokens', fmtNum(u.totals.totalTokens)],
@@ -214,72 +764,106 @@ async function loadUsage(days = usageDays) {
     ['估算调用占比', u.totals.calls ? Math.round(u.totals.estimatedCalls * 100 / u.totals.calls) + '%' : '0%'],
   ]
   if (u.estimatedCostCny != null) cards.push(['预估成本', '¥' + u.estimatedCostCny.toFixed(2)])
-  $('#usageCards').innerHTML = cards.map(([l, v]) =>
-    `<div class="card"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')
-  $('#usageUserRows').innerHTML = u.topUsers.map(r => `<tr>
+  $('#usageCards').innerHTML = cards.map(([l, v]) => `<div class="card"><div class="v mono">${v}</div><div class="l">${l}</div></div>`).join('')
+  $('#usageUserRows').innerHTML = u.topUsers.slice(0, 20).map(r => `<tr>
     <td><b>${esc(r.username)}</b>${r.nickname ? ' <span class="muted">' + esc(r.nickname) + '</span>' : ''}</td>
-    <td>${fmtNum(r.totalTokens)}</td>
-    <td class="muted">${fmtNum(r.promptTokens)} / ${fmtNum(r.completionTokens)}</td>
-    <td>${fmtNum(r.calls)}</td>
+    <td class="mono">${fmtNum(r.totalTokens)}</td>
+    <td class="mono muted">${fmtNum(r.calls)}</td>
     <td class="muted">${r.lastCallAt ? fmtT(r.lastCallAt) : '—'}</td>
-  </tr>`).join('') || '<tr><td colspan="5" class="muted">暂无用量</td></tr>'
+  </tr>`).join('') || '<tr><td colspan="4"><div class="empty">暂无用量</div></td></tr>'
   $('#usageFeatureRows').innerHTML = u.byFeature.map(r => `<tr>
-    <td><b>${esc(featureLabel(r.feature))}</b> <span class="muted">${esc(r.feature)}</span></td>
-    <td>${fmtNum(r.totalTokens)}</td>
-    <td class="muted">${fmtNum(r.promptTokens)} / ${fmtNum(r.completionTokens)}</td>
-    <td>${fmtNum(r.calls)}</td>
-  </tr>`).join('') || '<tr><td colspan="4" class="muted">暂无用量</td></tr>'
-  renderBySource(u)
+    <td><b>${esc(featureLabel(r.feature))}</b></td>
+    <td class="mono">${fmtNum(r.totalTokens)}</td>
+    <td class="mono muted">${fmtNum(r.calls)}</td>
+  </tr>`).join('') || '<tr><td colspan="3"><div class="empty">暂无用量</div></td></tr>'
+  $('#usageSource').innerHTML = (u.bySource || []).map(r =>
+    (r.source === 'byok' ? '用户自带 Key' : '站长模型') + ' ' + fmtNum(r.totalTokens)).join(' · ') +
+    ' · 自带 Key 用户 ' + (u.byokUsers ?? 0) + ' 人'
+  $('#pageSub').textContent = `用量、额度流水与计划生成监控（近 ${usageDays} 天）`
 }
 
-function renderBySource(usage) {
-  $('#usage-by-source tbody').innerHTML = (usage.bySource || []).map(r => `<tr>
-    <td><b>${r.source === 'byok' ? '用户自带 Key' : '站长模型'}</b> <span class="muted">${esc(r.source)}</span></td>
-    <td>${fmtNum(r.totalTokens)}</td>
-    <td>${fmtNum(r.calls)}</td>
-  </tr>`).join('') || '<tr><td colspan="3" class="muted">暂无用量</td></tr>'
-  $('#usage-byok-users').textContent = usage.byokUsers ?? 0
+async function loadJobs(quiet) {
+  try {
+    const { jobs } = await api('/admin/jobs')
+    const running = jobs.filter(j => j.status === 'running')
+    $('#jobRunningPill').innerHTML = running.length ? ' <span class="pill info">' + running.length + ' 个运行中</span>' : ''
+    $('#jobRows').innerHTML = jobs.map(j => `<tr>
+      <td><b>${esc(j.username)}</b>${j.status === 'running' && j.horizonDays ? ' <span class="muted" style="font-size:11px">' + j.horizonDays + ' 天</span>' : ''}</td>
+      <td><span class="pill ${j.status === 'running' ? 'info' : j.status === 'done' ? 'ok' : 'err'}">${jobStatus(j.status)}</span></td>
+      <td style="min-width:130px"><div class="progress"><i style="width:${j.percent}%"></i></div><span class="muted" style="font-size:11px">${j.percent}% · ${esc(j.phase)}</span></td>
+      <td class="muted mono">${fmtDur((j.updatedAt - j.createdAt) / 1000)}</td>
+      <td class="muted" style="font-size:12px">${j.error ? '<span style="color:var(--err)">' + esc(j.error.code) + '：' + esc(j.error.message) + '</span>' : esc(j.message)}</td>
+    </tr>`).join('') || '<tr><td colspan="5"><div class="empty">当前没有生成任务（进程内任务只保留约 30 分钟）</div></td></tr>'
+  } catch (err) { if (!quiet) toast('任务加载失败: ' + err.message) }
+}
+
+async function loadLedger() {
+  const username = $('#ledger-username').value.trim()
+  const reason = $('#ledger-reason').value
+  const days = $('#ledger-days').value
+  $('#ledgerRows').innerHTML = '<tr><td colspan="6"><div class="sk" style="margin:6px 0"></div><div class="sk" style="margin:6px 0;width:75%"></div></td></tr>'
+  try {
+    const q = '?days=' + days + (username ? '&username=' + encodeURIComponent(username) : '') + (reason ? '&reason=' + reason : '')
+    const { ledger } = await api('/admin/quota-ledger' + q)
+    $('#ledgerRows').innerHTML = ledger.map(r => `<tr>
+      <td class="muted" style="white-space:nowrap">${fmtT(r.createdAt)}</td>
+      <td><b>${esc(r.username)}</b>${r.nickname ? ' <span class="muted">' + esc(r.nickname) + '</span>' : ''}</td>
+      <td class="mono ${r.delta >= 0 ? 'plus' : 'minus'}">${r.delta >= 0 ? '+' : ''}${fmtNum(r.delta)}</td>
+      <td><span class="pill ${r.reason === 'admin' ? 'warn' : r.reason === 'consume' ? 'dim' : 'ok'}">${reasonLabel(r.reason)}</span></td>
+      <td class="muted" style="font-size:12px">${esc(r.refId || '—')}</td>
+      <td class="mono">${fmtNum(r.balanceAfter)}</td>
+    </tr>`).join('') || '<tr><td colspan="6"><div class="empty">没有匹配的流水</div></td></tr>'
+  } catch (err) { toast('流水加载失败: ' + err.message) }
 }
 
 $('#quota-submit').addEventListener('click', async () => {
   const username = $('#quota-username').value.trim()
   const delta = Number($('#quota-delta').value)
   const note = $('#quota-note').value.trim()
-  const result = $('#quota-result')
-  result.textContent = ''
+  const out = $('#quota-result')
+  out.textContent = ''
+  if (!username) { out.textContent = '请输入用户名'; return }
+  if (!Number.isFinite(delta) || delta === 0) { out.textContent = '请输入非 0 的增减数量'; return }
   try {
     const res = await api('/admin/quota', { method: 'POST', body: JSON.stringify({ username, delta, note }) })
-    result.textContent = `已调整,当前余额 ${fmtNum(res.balance)}`
-  } catch (err) {
-    result.textContent = `失败:${err.message}`
-  }
+    out.textContent = `已调整，当前余额 ${fmtNum(res.balance)}`
+    toast('额度已调整')
+    loadUsage(usageDays); loadUsers()
+  } catch (err) { out.textContent = '失败：' + err.message }
 })
 
-// ---- 版本 ----
+/* ---------------- 版本发布 ---------------- */
 async function loadReleases() {
-  const { releases } = await api('/admin/releases')
-  $('#relRows').innerHTML = releases.map((r, i) => `<tr>
-    <td><b>${esc(r.versionName)}</b> <span class="muted">#${r.versionCode}</span>
-      ${i === 0 ? ' <span class="pill ok">最新</span>' : ''}</td>
-    <td>${fmtMB(r.fileSize)}</td>
-    <td><ul class="notes">${r.notes.map(n => '<li>' + esc(n) + '</li>').join('')}</ul></td>
-    <td>${r.forced ? '<span class="pill forced">强更</span>' : '<span class="pill ok">普通</span>'}</td>
-    <td class="muted">${fmtT(r.createdAt)}</td>
-    <td><button class="danger" onclick="delRel(${r.versionCode},'${esc(r.versionName)}')">删除</button></td>
-  </tr>`).join('') || '<tr><td colspan="6" class="muted">暂无发布版本</td></tr>'
+  try {
+    const { releases } = await api('/admin/releases')
+    releasesData = releases
+    loaded.releases = true
+    $('#relRows').innerHTML = releases.map((r, i) => `<tr>
+      <td><b>${esc(r.versionName)}</b> <span class="muted mono">#${r.versionCode}</span>
+        ${i === 0 ? ' <span class="pill ok">最新</span>' : ''}</td>
+      <td class="mono muted">${fmtMB(r.fileSize)}</td>
+      <td><ul class="notes">${r.notes.map(n => '<li>' + esc(n) + '</li>').join('')}</ul></td>
+      <td>${r.forced ? '<span class="pill err">强更</span>' : '<span class="pill dim">普通</span>'}</td>
+      <td class="muted mono" style="font-size:11px" title="${esc(r.sha256)}">${esc(r.sha256.slice(0, 12))}…</td>
+      <td class="muted">${fmtT(r.createdAt)}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <a href="${API}/app/download/${r.versionCode}" target="_blank"><button class="ghost sm">下载</button></a>
+        <button class="danger sm" onclick="delRel(${r.versionCode})">删除</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="7"><div class="empty">暂无发布版本</div></td></tr>'
+  } catch (err) { toast('加载失败: ' + err.message) }
 }
+
 function uploadRelease() {
   const notes = $('#vNotes').value.trim(), forced = $('#vForced').checked, file = $('#vFile').files[0]
   if (!file) return toast('请选择 APK 文件')
   if (!/\.apk$/i.test(file.name)) return toast('请选择 .apk 文件')
-
   const btn = $('#vUploadBtn'), status = $('#vStatus'), wrap = $('#vProgressWrap'), bar = $('#vProgress')
   btn.disabled = true
   status.textContent = '上传并解析中…'
   wrap.style.display = ''
   bar.style.width = '0'
-
-  const q = `?forced=${forced}&notes=${encodeURIComponent(notes)}`
+  const q = '?forced=' + forced + '&notes=' + encodeURIComponent(notes)
   const xhr = new XMLHttpRequest()
   xhr.open('PUT', API + '/admin/app/upload' + q)
   xhr.setRequestHeader('X-Admin-Token', ADMIN)
@@ -287,7 +871,7 @@ function uploadRelease() {
     if (!e.lengthComputable) return
     const p = Math.round(e.loaded * 100 / e.total)
     bar.style.width = p + '%'
-    status.textContent = `上传中 ${p}%`
+    status.textContent = '上传中 ' + p + '%'
   }
   xhr.onload = () => {
     btn.disabled = false
@@ -295,8 +879,8 @@ function uploadRelease() {
     let data = {}
     try { data = JSON.parse(xhr.responseText || '{}') } catch {}
     if (xhr.status === 201) {
-      status.textContent = `已发布 v${data.versionName} (#${data.versionCode})`
-      toast(`已发布 ${data.versionName}`)
+      status.textContent = '已发布 v' + data.versionName + '（#' + data.versionCode + '）'
+      toast('已发布 ' + data.versionName)
       $('#vFile').value = $('#vNotes').value = ''
       $('#vForced').checked = false
       loadReleases()
@@ -304,24 +888,81 @@ function uploadRelease() {
     }
     status.textContent = ''
     if (xhr.status === 403) { logout(); return }
-    toast('发布失败: ' + (data.message || `HTTP ${xhr.status}`))
+    toast('发布失败: ' + (data.message || ('HTTP ' + xhr.status)))
   }
   xhr.onerror = () => {
     btn.disabled = false
     wrap.style.display = 'none'
     status.textContent = ''
-    toast('上传失败:网络错误')
+    toast('上传失败: 网络错误')
   }
   xhr.send(file)
 }
-async function delRel(code, name) {
-  if (!confirm(`删除版本「${name}」?APK 文件将一并移除`)) return
-  await api('/admin/releases/' + code, {method:'DELETE'})
-  toast('已删除'); loadReleases()
+
+async function delRel(code) {
+  const name = releasesData.find(r => r.versionCode === code)?.versionName || ('#' + code)
+  const ok = await askConfirm('删除版本「' + name + '」？\nAPK 文件将一并移除。')
+  if (!ok) return
+  try {
+    await api('/admin/releases/' + code, { method: 'DELETE' })
+    toast('已删除')
+    loadReleases()
+  } catch (err) { toast('删除失败: ' + err.message) }
 }
 
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+/* ---------------- 系统状态 ---------------- */
+async function loadSystem() {
+  $('#sysCards').innerHTML = Array.from({ length: 4 }, () => '<div class="card"><div class="sk" style="width:55%;height:22px"></div><div class="sk" style="width:40%;margin-top:8px"></div></div>').join('')
+  try {
+    const s = await api('/admin/system')
+    loaded.system = true
+    const rss = s.memory.rss / 1048576, heap = s.memory.heapUsed / 1048576, heapTotal = s.memory.heapTotal / 1048576
+    const cards = [
+      ['运行时长', fmtDur(s.uptimeSeconds)],
+      ['内存 RSS', rss.toFixed(1) + ' MB'],
+      ['堆内存', heap.toFixed(1) + ' / ' + heapTotal.toFixed(1) + ' MB'],
+      ['Node / 环境', s.node + ' · ' + s.nodeEnv],
+    ]
+    $('#sysCards').innerHTML = cards.map(([l, v]) => `<div class="card"><div class="v mono" style="font-size:${String(v).length > 14 ? 15 : 22}px">${v}</div><div class="l">${l}</div></div>`).join('')
+    const flag = ok => ok ? '<span class="pill ok">已配置</span>' : '<span class="pill dim">未配置</span>'
+    $('#sysFlags').innerHTML = `
+      <dt>对话模型</dt><dd>${flag(s.flags.llm)} <span class="muted mono" style="font-size:11.5px">${esc(s.llm.model)}</span></dd>
+      <dt>视觉识别</dt><dd>${flag(s.flags.vision)}</dd>
+      <dt>用户自带 Key</dt><dd>${flag(s.flags.byok)}</dd>
+      <dt>邮件 SMTP</dt><dd>${flag(s.flags.smtp)}</dd>
+      <dt>额度拦截</dt><dd>${s.flags.aiQuotaEnabled ? '<span class="pill ok">已开启</span>' : '<span class="pill warn">灰度关闭</span>'}</dd>
+      <dt>管理令牌</dt><dd>${flag(s.flags.adminToken)}</dd>`
+    const r = s.latestRelease
+    $('#sysRelease').innerHTML = r ? `
+      <dt>版本</dt><dd><b>${esc(r.versionName)}</b> <span class="muted mono">#${r.versionCode}</span></dd>
+      <dt>APK 文件</dt><dd>${r.fileExists ? '<span class="pill ok">存在</span>' : '<span class="pill err">缺失</span>'}</dd>
+      <dt>大小校验</dt><dd>${r.sizeMatches ? '<span class="pill ok">与登记一致</span>' : '<span class="pill err">不一致</span>'} <span class="muted mono" style="font-size:11.5px">${fmtMB(r.fileSize)}</span></dd>
+      <dt>SHA-256</dt><dd class="mono muted" style="font-size:11px">${esc(r.sha256.slice(0, 20))}…</dd>
+      <dt>发布时间</dt><dd>${fmtT(r.createdAt)}</dd>` : '<dd class="muted">暂无发布版本</dd>'
+    const labels = {
+      users: '用户', devices: '设备', subjects: '科目', tasks: '任务', sessions: '专注记录', plans: '计划',
+      planItems: '计划项', dailyReviews: '日复盘', weeklyReviews: '周复盘', llmUsage: 'AI 调用记录',
+      aiCheckins: 'AI 签到', ledgers: '额度流水',
+    }
+    $('#sysDbRows').innerHTML = Object.entries(s.db).map(([k, v]) =>
+      `<tr><td>${labels[k] || k} <span class="muted mono" style="font-size:11px">${k}</span></td><td class="mono">${fmtNum(v)}</td></tr>`).join('')
+  } catch (err) { toast('加载失败: ' + err.message) }
+}
 
+/* ---------------- 确认弹窗 ---------------- */
+let modalResolveFn = null
+function askConfirm(text, title = '确认操作') {
+  $('#modalTitle').textContent = title
+  $('#modalText').textContent = text
+  $('#modalMask').classList.add('show')
+  return new Promise(resolve => { modalResolveFn = resolve })
+}
+function modalResolve(v) {
+  $('#modalMask').classList.remove('show')
+  if (modalResolveFn) { modalResolveFn(v); modalResolveFn = null }
+}
+
+/* ---------------- 启动 ---------------- */
 if (ADMIN) { api('/admin/stats').then(enter).catch(() => {}) }
 $('#tokenInput').addEventListener('keydown', e => { if (e.key === 'Enter') doLogin() })
 </script>
