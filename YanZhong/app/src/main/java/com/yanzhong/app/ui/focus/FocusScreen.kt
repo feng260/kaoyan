@@ -422,7 +422,7 @@ private fun IdleContent(vm: FocusViewModel, state: FocusUiState, activePeers: Li
             }
 
             Spacer(Modifier.height(20.dp))
-            GuideAnchor(GuideAnchors.FOCUS_MODE) {
+            GuideAnchor(GuideAnchors.FOCUS_MODE, cornerRadius = 24.dp) {
                 SegmentedChips(
                     options = listOf("番茄钟", "正计时", "倒计时"),
                     selectedIndex = mode.ordinal,

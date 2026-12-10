@@ -15,7 +15,6 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -33,6 +32,7 @@ import com.yanzhong.app.data.db.RepeatRule
 import com.yanzhong.app.data.db.SubjectEntity
 import com.yanzhong.app.data.db.TaskEntity
 import com.yanzhong.app.ui.theme.AppSheet
+import com.yanzhong.app.ui.theme.AppTextField
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.SegmentedChips
 import com.yanzhong.app.ui.theme.TextAction
@@ -87,12 +87,10 @@ fun TaskEditSheet(
         title = if (initial == null) "新增任务" else "编辑任务",
         onDismiss = onDismiss
     ) {
-        OutlinedTextField(
+        AppTextField(
             value = title,
             onValueChange = { title = it },
-            label = { Text("标题") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+            label = "标题"
         )
         Spacer(Modifier.height(14.dp))
 
@@ -182,11 +180,11 @@ fun TaskEditSheet(
         }
         Spacer(Modifier.height(14.dp))
 
-        OutlinedTextField(
+        AppTextField(
             value = note,
             onValueChange = { note = it },
-            label = { Text("备注（可选）") },
-            modifier = Modifier.fillMaxWidth(),
+            label = "备注（可选）",
+            singleLine = false,
             minLines = 1
         )
         Spacer(Modifier.height(16.dp))

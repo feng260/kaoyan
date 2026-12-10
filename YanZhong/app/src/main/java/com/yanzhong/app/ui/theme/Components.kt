@@ -461,7 +461,7 @@ fun StatBannerCell(
 }
 
 /** 状态胶囊语义色档：调用方只传枚举，深浅自动成立 */
-enum class PillTone { SOLID, ACCENT, NEUTRAL, WARNING, DANGER }
+enum class PillTone { SOLID, ACCENT, SUCCESS, NEUTRAL, WARNING, DANGER }
 
 @Composable
 fun StatusPill(text: String, tone: PillTone = PillTone.NEUTRAL, modifier: Modifier = Modifier) {
@@ -469,6 +469,7 @@ fun StatusPill(text: String, tone: PillTone = PillTone.NEUTRAL, modifier: Modifi
     val container = when (tone) {
         PillTone.SOLID -> colors.primary
         PillTone.ACCENT -> colors.primaryContainer
+        PillTone.SUCCESS -> SuccessGreen.copy(alpha = 0.12f)
         PillTone.NEUTRAL -> colors.surfaceVariant
         PillTone.WARNING -> colors.tertiaryContainer
         PillTone.DANGER -> colors.errorContainer
@@ -476,6 +477,7 @@ fun StatusPill(text: String, tone: PillTone = PillTone.NEUTRAL, modifier: Modifi
     val content = when (tone) {
         PillTone.SOLID -> colors.onPrimary
         PillTone.ACCENT -> colors.onPrimaryContainer
+        PillTone.SUCCESS -> successContentColor
         PillTone.NEUTRAL -> colors.onSurfaceVariant
         PillTone.WARNING -> colors.onTertiaryContainer
         PillTone.DANGER -> colors.onErrorContainer

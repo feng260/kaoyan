@@ -42,6 +42,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -55,6 +56,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,17 +69,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -161,13 +170,14 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier)
     }
 }
 
-/** 进度线：圆角轨道 + 300ms 动画；调用方仍需给文字数值 */
+/** 进度线：圆角轨道 + 300ms 动画；传 brush 走渐变，否则用单色 */
 @Composable
 fun ProgressLine(
     progress: Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    height: Dp = 6.dp
+    height: Dp = 6.dp,
+    brush: Brush? = null
 ) {
     val animated by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
@@ -186,68 +196,120 @@ fun ProgressLine(
                 .fillMaxWidth(animated)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(999.dp))
-                .background(color)
+                .background(brush ?: SolidColor(color))
         )
     }
 }
 
-/** 单行分段选择:选中 primaryContainer,未选中描边;48dp 触达,单选组语义 */
+/**
+ * 分段选择：灰轨道 + 等宽分段，选中段为白色浮起胶囊（iOS / Material3 分段控件式样）。
+ * 段高 40dp（M3 规范），轨道 48dp；选项超过 4 个或标题较长时传 scrollable = true。
+ */
 @Composable
 fun SegmentedChips(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    scrollable: Boolean = options.size > 4
 ) {
-    Row(
-        modifier = modifier
-            .horizontalScroll(rememberScrollState())
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        options.forEachIndexed { index, label ->
-            val selected = index == selectedIndex
-            val shape = RoundedCornerShape(999.dp)
-            val containerColor by animateColorAsState(
-                targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface,
-                animationSpec = tween(AppMotion.State),
-                label = "segment-container"
-            )
-            val contentColor by animateColorAsState(
-                targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                animationSpec = tween(AppMotion.State),
-                label = "segment-content"
-            )
-            Box(
-                modifier = Modifier
-                    .height(48.dp)
-                    .clip(shape)
-                    .background(containerColor)
-                    .then(
-                        if (selected) Modifier
-                        else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-                    )
-                    .selectable(
-                        selected = selected,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(index) }
-                    )
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = contentColor
+    val trackShape = RoundedCornerShape(999.dp)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    if (scrollable) {
+        Row(
+            modifier
+                .clip(trackShape)
+                .background(trackColor)
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEachIndexed { index, label ->
+                SegmentItem(
+                    label = label,
+                    selected = index == selectedIndex,
+                    onClick = { onSelect(index) },
+                    modifier = Modifier.widthIn(min = 72.dp)
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .clip(trackShape)
+                .background(trackColor)
+                .selectableGroup()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEachIndexed { index, label ->
+                SegmentItem(
+                    label = label,
+                    selected = index == selectedIndex,
+                    onClick = { onSelect(index) },
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
     }
 }
 
-/** 换行分段选择:与 SegmentedChips 同款视觉,但用 FlowRow 自动换行,选项再多也不会被横向滚动藏住;单选组语义 */
+@Composable
+private fun SegmentItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < 0.5f
+    val shape = RoundedCornerShape(999.dp)
+    val container by animateColorAsState(
+        targetValue = if (selected) {
+            if (dark) colors.primaryContainer else colors.surface
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(AppMotion.State),
+        label = "segment-container"
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) {
+            if (dark) colors.onPrimaryContainer else colors.primary
+        } else {
+            colors.onSurfaceVariant
+        },
+        animationSpec = tween(AppMotion.State),
+        label = "segment-content"
+    )
+    Box(
+        modifier
+            .height(40.dp)
+            .shadow(if (selected && !dark) 2.dp else 0.dp, shape)
+            .clip(shape)
+            .background(container)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 换行单选胶囊：选项多时自动换行；视觉 36dp、触达 48dp，选中实心主色 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SingleSelectChips(
@@ -256,80 +318,151 @@ fun SingleSelectChips(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(999.dp)
     FlowRow(
         modifier = modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         options.forEach { label ->
             val isSelected = label == selected
-            val shape = RoundedCornerShape(999.dp)
             Box(
-                modifier = Modifier
-                    .height(48.dp)
+                Modifier
+                    .heightIn(min = 48.dp)
                     .clip(shape)
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface
-                    )
-                    .then(
-                        if (isSelected) Modifier
-                        else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-                    )
                     .selectable(
                         selected = isSelected,
                         role = Role.RadioButton,
                         onClick = { onSelect(label) }
                     )
-                    .padding(horizontal = 14.dp),
+                    .padding(vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Box(
+                    Modifier
+                        .height(36.dp)
+                        .clip(shape)
+                        .background(if (isSelected) colors.primary else Color.Transparent)
+                        .then(
+                            if (isSelected) Modifier
+                            else Modifier.border(1.dp, colors.outlineVariant, shape)
+                        )
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) colors.onPrimary else colors.onSurfaceVariant
+                    )
+                }
             }
         }
     }
 }
 
-/** 多选胶囊：与 SegmentedChips 同款视觉，可同时选中多个；48dp 触达，复选语义 */
+/** 多选胶囊：视觉 36dp、触达 48dp；选中实心主色，未选中描边 */
 @Composable
 fun ToggleChip(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
+    val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(999.dp)
     Box(
-        modifier = modifier
-            .height(48.dp)
+        modifier
+            .heightIn(min = 48.dp)
             .clip(shape)
-            .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface
-            )
-            .then(
-                if (selected) Modifier
-                else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            )
             .toggleable(
                 value = selected,
+                enabled = enabled,
                 role = Role.Checkbox,
                 onValueChange = { onClick() }
             )
-            .padding(horizontal = 14.dp),
+            .padding(vertical = 6.dp)
+            .alpha(if (enabled) 1f else 0.5f),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Box(
+            Modifier
+                .height(36.dp)
+                .clip(shape)
+                .background(if (selected) colors.primary else Color.Transparent)
+                .then(
+                    if (selected) Modifier
+                    else Modifier.border(1.dp, colors.outlineVariant, shape)
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) colors.onPrimary else colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** 单选列表：设置类底部弹层的标准形态（Radio + 标题/副标题），比散落的胶囊更好扫读 */
+data class SingleSelectItem(
+    val id: String,
+    val label: String,
+    val caption: String? = null
+)
+
+@Composable
+fun SingleSelectList(
+    items: List<SingleSelectItem>,
+    selectedId: String?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier.fillMaxWidth().selectableGroup()) {
+        items.forEachIndexed { index, item ->
+            val selected = item.id == selectedId
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(item.id) }
+                    )
+                    .heightIn(min = 52.dp)
+                    .padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected = selected, onClick = null)
+                Spacer(Modifier.width(4.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        item.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (item.caption != null) {
+                        Text(
+                            item.caption,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            if (index < items.lastIndex) RowDivider(startIndent = 52.dp)
+        }
     }
 }
 
@@ -545,22 +678,126 @@ fun InfoAction(
     }
 }
 
-/** 面谈快捷答案：描边胶囊；换行由调用方的 FlowRow 负责 */
+/** 面谈快捷答案：描边胶囊（视觉 36dp、触达 48dp）；换行由调用方的 FlowRow 负责 */
 @Composable
 fun OptionChip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.height(36.dp)
+        ) {
+            Box(
+                Modifier.fillMaxHeight().padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+/** 设置页输入框：14dp 圆角、聚焦主色描边，全 App 统一走这里 */
+@Composable
+fun AppTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String? = null,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    supportingText: String? = null,
+    enabled: Boolean = true,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = if (label != null) {
+            { Text(label) }
+        } else null,
+        placeholder = if (placeholder != null) {
+            { Text(placeholder) }
+        } else null,
+        supportingText = if (supportingText != null) {
+            { Text(supportingText) }
+        } else null,
+        enabled = enabled,
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        trailingIcon = trailingIcon,
+        shape = MaterialTheme.shapes.medium,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+/** 选择类字段：点开站内底部弹层，替代系统下拉 */
+@Composable
+fun AppSelectField(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surface,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = Color.Transparent,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
+        modifier = modifier.fillMaxWidth()
     ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    value,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                AppIcons.ChevronDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -589,6 +826,7 @@ fun SkeletonBlock(modifier: Modifier = Modifier, height: Dp = 14.dp) {
 fun AppSheet(
     title: String,
     onDismiss: () -> Unit,
+    subtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
@@ -607,7 +845,15 @@ fun AppSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.height(12.dp))
             content()
         }

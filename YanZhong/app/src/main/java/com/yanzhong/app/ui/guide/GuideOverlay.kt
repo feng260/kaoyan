@@ -33,8 +33,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -64,6 +67,10 @@ internal fun GuideOverlay(
     val margin = with(density) { 20.dp.toPx() }
     val gap = with(density) { 12.dp.toPx() }
     val inflate = with(density) { 8.dp.toPx() }
+    // 挖孔半径跟随锚点声明：孔比组件外扩 inflate，半径同样加上 inflate 才能保持同一条轮廓
+    val anchorRadius = with(density) {
+        (targets.cornerRadii[step.target] ?: 16.dp).toPx()
+    } + inflate
     val primary = MaterialTheme.colorScheme.primary
 
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -105,23 +112,26 @@ internal fun GuideOverlay(
             val top = cutTop.coerceIn(0f, size.height)
             val right = cutRight.coerceIn(0f, size.width)
             val bottom = cutBottom.coerceIn(0f, size.height)
-            drawRect(dimColor, Offset.Zero, Size(size.width, top))
-            drawRect(dimColor, Offset(0f, bottom), Size(size.width, size.height - bottom))
-            drawRect(
-                dimColor,
-                Offset(0f, top),
-                Size(left, (bottom - top).coerceAtLeast(0f))
-            )
-            drawRect(
-                dimColor,
-                Offset(right, top),
-                Size((size.width - right).coerceAtLeast(0f), (bottom - top).coerceAtLeast(0f))
-            )
+            val holeRadius = anchorRadius
+                .coerceAtMost(minOf(right - left, bottom - top) / 2f)
+                .coerceAtLeast(0f)
+            // 遮罩用 EvenOdd 路径一次挖出圆角孔；原先四条矩形拼出的孔是直角
+            val scrim = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(0f, 0f, size.width, size.height))
+                addRoundRect(
+                    RoundRect(
+                        Rect(left, top, right, bottom),
+                        CornerRadius(holeRadius)
+                    )
+                )
+            }
+            drawPath(scrim, dimColor)
             drawRoundRect(
                 color = primary.copy(alpha = dim.value),
                 topLeft = Offset(left, top),
                 size = Size((right - left).coerceAtLeast(0f), (bottom - top).coerceAtLeast(0f)),
-                cornerRadius = CornerRadius(16.dp.toPx()),
+                cornerRadius = CornerRadius(holeRadius),
                 style = Stroke(width = 2.dp.toPx())
             )
         }

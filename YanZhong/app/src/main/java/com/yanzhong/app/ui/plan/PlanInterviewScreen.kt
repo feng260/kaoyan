@@ -41,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +70,7 @@ import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.AppMotion
+import com.yanzhong.app.ui.theme.AppTextField
 import com.yanzhong.app.ui.theme.OptionChip
 import com.yanzhong.app.ui.theme.PillTone
 import com.yanzhong.app.ui.theme.PrimaryButton
@@ -289,9 +289,15 @@ fun PlanInterviewScreen(
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(value = input, onValueChange = { input = it },
-                                    enabled = !state.busy, modifier = Modifier.weight(1f), maxLines = 4,
-                                    placeholder = { Text(if (state.done) "还有要纠正的内容？" else "回答面谈问题") })
+                                AppTextField(
+                                    value = input,
+                                    onValueChange = { input = it },
+                                    enabled = !state.busy,
+                                    singleLine = false,
+                                    maxLines = 4,
+                                    placeholder = if (state.done) "还有要纠正的内容？" else "回答面谈问题",
+                                    modifier = Modifier.weight(1f)
+                                )
                                 IconButton(onClick = { vm.send(input); input = "" },
                                     enabled = !state.busy && input.isNotBlank()) {
                                     Icon(AppIcons.Send, contentDescription = "发送")

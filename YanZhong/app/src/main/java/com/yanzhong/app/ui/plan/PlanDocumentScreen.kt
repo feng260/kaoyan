@@ -238,7 +238,8 @@ private fun DocumentBody(document: PlanDocumentDto, bottomPadding: Dp) {
                 onSelect = { index ->
                     scope.launch { listState.animateScrollToItem(index + 1) }
                 },
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                scrollable = true
             )
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {

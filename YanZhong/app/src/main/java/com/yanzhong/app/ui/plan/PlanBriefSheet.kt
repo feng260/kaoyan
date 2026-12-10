@@ -14,7 +14,6 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -33,6 +32,7 @@ import com.yanzhong.app.data.remote.PlanBriefDto
 import com.yanzhong.app.data.remote.PlanBriefResp
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppSheet
+import com.yanzhong.app.ui.theme.AppTextField
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.SectionHeader
 import com.yanzhong.app.ui.theme.TextAction
@@ -107,11 +107,10 @@ internal fun PlanBriefSheet(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
+                    AppTextField(
                         value = minutesTexts[subject.name].orEmpty(),
                         onValueChange = { minutesTexts[subject.name] = it.filter(Char::isDigit).take(5) },
-                        label = { Text("剩余分钟") },
-                        singleLine = true,
+                        label = "剩余分钟",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )

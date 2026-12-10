@@ -15,7 +15,6 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.yanzhong.app.data.remote.PlanItemDto
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppSheet
+import com.yanzhong.app.ui.theme.AppTextField
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.SecondaryButton
 import com.yanzhong.app.ui.theme.TextAction
@@ -95,13 +95,11 @@ internal fun PlanItemEditSheet(
         title = if (initial == null) "添加任务" else "编辑任务",
         onDismiss = onDismiss
     ) {
-        OutlinedTextField(
+        AppTextField(
             value = title,
             onValueChange = { title = it },
-            label = { Text("任务内容") },
-            singleLine = true,
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth()
+            label = "任务内容",
+            enabled = !busy
         )
         Spacer(Modifier.height(12.dp))
 

@@ -17,13 +17,16 @@ import androidx.compose.ui.unit.dp
 
 class GuideTargetRegistry {
     internal val bounds = mutableStateMapOf<String, Rect>()
+    internal val cornerRadii = mutableStateMapOf<String, Dp>()
 
-    internal fun update(id: String, rect: Rect) {
+    internal fun update(id: String, rect: Rect, cornerRadius: Dp = 16.dp) {
         bounds[id] = rect
+        cornerRadii[id] = cornerRadius
     }
 
     internal fun remove(id: String) {
         bounds.remove(id)
+        cornerRadii.remove(id)
     }
 }
 
@@ -48,6 +51,7 @@ fun GuideAnchor(
     id: String,
     modifier: Modifier = Modifier,
     expandTop: Dp = 0.dp,
+    cornerRadius: Dp = 16.dp,
     content: @Composable () -> Unit
 ) {
     val registry = LocalGuideTargets.current
@@ -75,7 +79,7 @@ fun GuideAnchor(
             if (offscreen) {
                 registry.remove(id)
             } else {
-                registry.update(id, target)
+                registry.update(id, target, cornerRadius)
             }
         }
     ) { measurables, constraints ->

@@ -16,7 +16,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +37,7 @@ import com.yanzhong.app.data.db.CountdownNodeEntity
 import com.yanzhong.app.data.db.NodeType
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.AppSheet
+import com.yanzhong.app.ui.theme.AppTextField
 import com.yanzhong.app.ui.theme.EmptyState
 import com.yanzhong.app.ui.theme.ListRow
 import com.yanzhong.app.ui.theme.RowDivider
@@ -287,11 +287,10 @@ private fun NodeEditorDialog(
         },
         text = {
             Column {
-                OutlinedTextField(
+                AppTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("节点名称") },
-                    singleLine = true
+                    label = "节点名称"
                 )
                 Spacer(Modifier.height(8.dp))
                 Text("类型", style = MaterialTheme.typography.labelLarge)
@@ -352,11 +351,11 @@ private fun BatchNodeDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
+                AppTextField(
                     value = text,
                     onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("例如：\n数学三模 2026-12-06\n报名确认 10-25\n复试备考") },
+                    placeholder = "例如：\n数学三模 2026-12-06\n报名确认 10-25\n复试备考",
+                    singleLine = false,
                     minLines = 5,
                     maxLines = 9
                 )

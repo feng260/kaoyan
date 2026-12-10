@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +31,7 @@ import com.yanzhong.app.data.db.WeeklyReviewEntity
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.AppSheet
+import com.yanzhong.app.ui.theme.AppTextField
 import com.yanzhong.app.ui.theme.ListRow
 import com.yanzhong.app.ui.theme.PrimaryButton
 import com.yanzhong.app.ui.theme.RowDivider
@@ -263,12 +263,12 @@ private fun ReviewQuestionField(
             )
         }
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
+        AppTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
+            singleLine = false,
             minLines = 2,
-            placeholder = { Text("写一句就够,别追求完美") }
+            placeholder = "写一句就够,别追求完美"
         )
     }
 }
@@ -353,38 +353,32 @@ fun WeeklyReviewSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
+        AppTextField(
             value = weak,
             onValueChange = { weak = it },
-            modifier = Modifier.fillMaxWidth(),
+            singleLine = false,
             minLines = 2
         )
 
         Spacer(Modifier.height(16.dp))
         Text("下周 3 件要事", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
+        AppTextField(
             value = t1,
             onValueChange = { t1 = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("① 要事 1") }
+            placeholder = "① 要事 1"
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
+        AppTextField(
             value = t2,
             onValueChange = { t2 = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("② 要事 2") }
+            placeholder = "② 要事 2"
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
+        AppTextField(
             value = t3,
             onValueChange = { t3 = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("③ 要事 3") }
+            placeholder = "③ 要事 3"
         )
 
         Spacer(Modifier.height(12.dp))
@@ -474,38 +468,32 @@ fun MonthlyReviewSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
+        AppTextField(
             value = summary,
             onValueChange = { summary = it },
-            modifier = Modifier.fillMaxWidth(),
+            singleLine = false,
             minLines = 3
         )
 
         Spacer(Modifier.height(16.dp))
         Text("下月 3 件要事", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
+        AppTextField(
             value = t1,
             onValueChange = { t1 = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("① 要事 1") }
+            placeholder = "① 要事 1"
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
+        AppTextField(
             value = t2,
             onValueChange = { t2 = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("② 要事 2") }
+            placeholder = "② 要事 2"
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
+        AppTextField(
             value = t3,
             onValueChange = { t3 = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("③ 要事 3") }
+            placeholder = "③ 要事 3"
         )
 
         Spacer(Modifier.height(12.dp))
