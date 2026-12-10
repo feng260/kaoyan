@@ -287,6 +287,13 @@ interface SessionDao {
     )
     fun observeActiveDays(from: Long): Flow<List<String>>
 
+    /** 范围内有有效专注的自然日数:概览「专注天数」随筛选变化 */
+    @Query(
+        "SELECT COUNT(DISTINCT date(startedAt / 1000, 'unixepoch', 'localtime')) " +
+            "FROM pomodoro_session WHERE valid = 1 AND startedAt BETWEEN :from AND :to"
+    )
+    fun observeRangeActiveDays(from: Long, to: Long): Flow<Int>
+
     @Query(
         "SELECT * FROM pomodoro_session WHERE startedAt BETWEEN :from AND :to ORDER BY startedAt"
     )

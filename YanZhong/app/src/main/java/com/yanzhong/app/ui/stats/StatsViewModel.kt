@@ -50,6 +50,12 @@ data class StatsUiState(
     val range: StatsRange = StatsRange.TODAY,
     val focusMin: Int = 0,
     val pomodoroCount: Int = 0,
+    /** 当前范围内有有效专注的自然日数:概览第四格随筛选变化 */
+    val rangeFocusDays: Int = 0,
+    /** 昨日净专注:今日范围环比用 */
+    val lastDayMin: Int = 0,
+    /** 第一条有效专注的时间:累计范围起始日期用;无记录为 null */
+    val firstSessionAt: Long? = null,
     val perSubject: List<SubjectDuration> = emptyList(),
     val subjects: List<SubjectEntity> = emptyList(),
     val trend: List<DayDuration> = emptyList(),          // 近 14 天
@@ -60,9 +66,7 @@ data class StatsUiState(
     val taskRateLabel: String = "--",
     val weekGoalMin: Int = 37 * 60,
     val lastWeekMin: Int = 0,
-    val weekFocusDays: Int = 0,
     val lastMonthMin: Int = 0,
-    val monthFocusDays: Int = 0,
     val abandoned: Int = 0,
     val abandonReasons: List<Pair<String, Int>> = emptyList(),
     val heatmap: List<DayDuration> = emptyList(),   // 近 15 周(105 天)打卡热力
@@ -113,7 +117,8 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
         val pomodoroCount: Int,
         val perSubject: List<SubjectDuration>,
         val tasksDone: List<TaskEntity>,
-        val tasksOpen: List<TaskEntity>
+        val tasksOpen: List<TaskEntity>,
+        val focusDays: Int = 0
     )
 
     private val rangeData = _range.flatMapLatest { range ->
@@ -121,7 +126,7 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
         val doneFlow = container.database.taskDao()
             .observeDoneBetween(from, to)
         val openFlow = container.database.taskDao().observeDueBetween(from, to)
-        combine(
+        val core = combine(
             repo.observeDurationMin(from, to),
             repo.observeCount(from, to),
             repo.observePerSubject(from, to),
@@ -129,6 +134,9 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
             openFlow
         ) { duration, count, perSubject, done, open ->
             RangeData(duration, count, perSubject, done, open)
+        }
+        combine(core, repo.observeRangeActiveDays(from, to)) { data, focusDays ->
+            data.copy(focusDays = focusDays)
         }
     }
 
@@ -154,9 +162,9 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
     private data class WeekReport(
         val goalMin: Int = 37 * 60,
         val lastWeekMin: Int = 0,
-        val focusDays: Int = 0,
         val lastMonthMin: Int = 0,
-        val monthFocusDays: Int = 0,
+        val lastDayMin: Int = 0,
+        val firstSessionAt: Long? = null,
         val abandoned: Int = 0,
         val abandonReasons: List<Pair<String, Int>> = emptyList(),
         val records: FocusRecords = FocusRecords(),
@@ -191,10 +199,8 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
         val weekStart = TimeUtils.weekStartOf(now)
         val weekEnd = weekStart + 7L * 24 * 3600 * 1000 - 1
         val lastWeekStart = weekStart - 7L * 24 * 3600 * 1000
-        val thisWeek = sessions.filter { it.valid && it.startedAt in weekStart..weekEnd }
         val broken = sessions.filter { !it.valid && it.startedAt in weekStart..weekEnd }
         val monthStart = TimeUtils.monthStartOf(now)
-        val monthEnd = TimeUtils.monthEndOf(now)
         val lastMonthStart = TimeUtils.monthStartOf(monthStart - 1)
         val lastMonthEnd = TimeUtils.monthEndOf(monthStart - 1)
         // 累计纪录 + 周几分布(全量 valid 会话,不随 range 切换)
@@ -206,6 +212,10 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
             zone = zone,
         )
         val valid = sessions.filter { it.valid }
+        val dayStart = TimeUtils.dayStartOf(now)
+        val lastDayMin = valid
+            .filter { it.startedAt in (dayStart - 24L * 3600 * 1000) until dayStart }
+            .sumOf { it.durationMin }
         val daySums = valid.groupBy { TimeUtils.dayStartOf(it.startedAt) }
             .mapValues { (_, list) -> list.sumOf { it.durationMin } }
         val bestDay = daySums.maxByOrNull { it.value }
@@ -214,13 +224,11 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
             lastWeekMin = sessions
                 .filter { it.valid && it.startedAt in lastWeekStart until weekStart }
                 .sumOf { it.durationMin },
-            focusDays = thisWeek.map { TimeUtils.dayStartOf(it.startedAt) }.distinct().count(),
             lastMonthMin = sessions
                 .filter { it.valid && it.startedAt in lastMonthStart..lastMonthEnd }
                 .sumOf { it.durationMin },
-            monthFocusDays = sessions
-                .filter { it.valid && it.startedAt in monthStart..monthEnd }
-                .map { TimeUtils.dayStartOf(it.startedAt) }.distinct().count(),
+            lastDayMin = lastDayMin,
+            firstSessionAt = valid.minOfOrNull { it.startedAt },
             abandoned = broken.size,
             abandonReasons = broken
                 .groupingBy { it.abandonReason ?: "未填写" }
@@ -258,6 +266,9 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
             range = _range.value,
             focusMin = data.focusMin,
             pomodoroCount = data.pomodoroCount,
+            rangeFocusDays = data.focusDays,
+            lastDayMin = report.lastDayMin,
+            firstSessionAt = report.firstSessionAt,
             perSubject = data.perSubject,
             subjects = ctx.subjects,
             trend = ctx.trend,
@@ -268,9 +279,7 @@ class StatsViewModel(app: Application) : AndroidViewModel(app) {
             taskRateLabel = rateLabel(data.tasksDone.size, data.tasksOpen.size),
             weekGoalMin = report.goalMin,
             lastWeekMin = report.lastWeekMin,
-            weekFocusDays = report.focusDays,
             lastMonthMin = report.lastMonthMin,
-            monthFocusDays = report.monthFocusDays,
             abandoned = report.abandoned,
             abandonReasons = report.abandonReasons,
             heatmap = ctx.heatmap,

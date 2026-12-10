@@ -39,6 +39,8 @@ import com.yanzhong.app.ui.theme.SectionHeader
 import com.yanzhong.app.ui.theme.SegmentedChips
 import com.yanzhong.app.ui.theme.StatBanner
 import com.yanzhong.app.util.TimeUtils
+import java.time.Instant
+import java.time.ZoneId
 
 /** 统计口径:正文不展开,只在 InfoAction 弹窗里给出完整定义 */
 private const val METHOD_NOTE =
@@ -74,7 +76,7 @@ fun StatsScreen(padding: PaddingValues) {
                 Column {
                     PageHeader(title = "统计", meta = "图表来自本机，执行情况来自服务端")
                     Spacer(Modifier.height(12.dp))
-                    GuideAnchor(GuideAnchors.STATS_RANGE) {
+                    GuideAnchor(GuideAnchors.STATS_RANGE, cornerRadius = 24.dp) {
                         SegmentedChips(
                             options = StatsRange.entries.map { it.label },
                             selectedIndex = StatsRange.entries.indexOf(state.range),
@@ -176,38 +178,54 @@ private fun KpiBanner(state: StatsUiState) {
         StatBanner(
             title = "${state.range.label}概览",
             action = {
-                InfoAction(
-                    title = "统计口径",
-                    message = METHOD_NOTE,
-                    tint = Color.White.copy(alpha = 0.9f)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "连续打卡 ${state.streak} 天",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                    Spacer(Modifier.widthIn(min = 4.dp))
+                    InfoAction(
+                        title = "统计口径",
+                        message = METHOD_NOTE,
+                        tint = Color.White.copy(alpha = 0.9f)
+                    )
+                }
             }
         ) {
             Row(Modifier.fillMaxWidth()) {
                 MetricTile(focusNum, "净专注", Modifier.weight(1f), unit = focusUnit, tone = MetricTone.ON_GRADIENT)
                 MetricTile("${state.pomodoroCount}", "番茄", Modifier.weight(1f), unit = "个", tone = MetricTone.ON_GRADIENT)
                 MetricTile(rateNumFirst(state.taskRateLabel), "任务完成率", Modifier.weight(1f), unit = rateUnitRest(state.taskRateLabel), tone = MetricTone.ON_GRADIENT)
-                MetricTile("${state.streak}", "连续打卡", Modifier.weight(1f), unit = "天", tone = MetricTone.ON_GRADIENT)
+                MetricTile("${state.rangeFocusDays}", "专注天数", Modifier.weight(1f), unit = "天", tone = MetricTone.ON_GRADIENT)
             }
         }
-        // 环比与专注天数:只在「本周 / 本月」下出现,替代原周报/月报卡
-        if (state.range == StatsRange.WEEK) {
+        rangeNote(state)?.let { note ->
             Spacer(Modifier.height(8.dp))
             Text(
-                "较上周 ${deltaLabel(state.focusMin - state.lastWeekMin)} · 专注 ${state.weekFocusDays} 天",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else if (state.range == StatsRange.MONTH) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "较上月 ${deltaLabel(state.focusMin - state.lastMonthMin)} · 专注 ${state.monthFocusDays} 天",
+                note,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
+
+/** 概览脚注:每个范围都给出自己的对比/起点,避免四档看起来「内容一样」 */
+internal fun rangeNote(state: StatsUiState, zone: ZoneId = ZoneId.systemDefault()): String? =
+    when (state.range) {
+        StatsRange.TODAY -> if (state.focusMin == 0) {
+            "今天还没有专注记录"
+        } else {
+            "较昨日 ${deltaLabel(state.focusMin - state.lastDayMin)}"
+        }
+        StatsRange.WEEK -> "较上周 ${deltaLabel(state.focusMin - state.lastWeekMin)}"
+        StatsRange.MONTH -> "较上月 ${deltaLabel(state.focusMin - state.lastMonthMin)}"
+        StatsRange.ALL -> state.firstSessionAt?.let { first ->
+            val start = Instant.ofEpochMilli(first).atZone(zone).toLocalDate()
+            "从 $start 开始 · 共 ${state.rangeFocusDays} 天有专注"
+        } ?: "还没有专注记录"
+    }
 
 /** 环比标签:正数 ▲、负数 ▼、持平 */
 private fun deltaLabel(delta: Int): String = when {

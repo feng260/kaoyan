@@ -33,7 +33,7 @@ fun ServerExecutionCard(
             Column(Modifier.weight(1f)) {
                 Text("本周执行", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "来自服务端 · 云端计划与专注记录",
+                    "来自服务端 · 固定统计本周，不随上方筛选变化",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

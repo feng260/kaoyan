@@ -693,6 +693,7 @@ class StudyRepository(private val db: YanZhongDatabase) {
     fun observeDailyTrend(from: Long, to: Long) = db.sessionDao().observeDailyTrend(from, to)
     fun observeHourly(from: Long, to: Long) = db.sessionDao().observeHourlyHistogram(from, to)
     fun observeActiveDays(from: Long) = db.sessionDao().observeActiveDays(from)
+    fun observeRangeActiveDays(from: Long, to: Long) = db.sessionDao().observeRangeActiveDays(from, to)
     fun observeSessions(): Flow<List<com.yanzhong.app.data.db.PomodoroSessionEntity>> =
         db.sessionDao().observeAll()
 
