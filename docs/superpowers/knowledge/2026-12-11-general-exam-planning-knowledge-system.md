@@ -243,7 +243,7 @@ type GoalProfile = {
 
 ## 8. 实施状态（P0/P1/P2，2026-12-11）
 
-P0/P1/P2 已落地到代码（工作树，待提交）：
+P0/P1/P2 已落地（commit `ea2c72e`，2026-12-11 已部署到生产）：
 
 - 新增 `server/src/modules/planning/goalProfiles.ts`：`GoalProfile` + `PhaseMixCurve`。覆盖考研/考公/法考/专升本，以及通过科目签名识别的教资/CPA/雅思/四六级（产品只有「其他」入口时也能匹配）；每条 profile 带 `reviewCadence`。
 - `subjectMixFor` 在预算份额上叠加阶段因子，并在阶段内归一；科目总量仍以考生确认的预算为上限，阶段倾斜不突破总预算。
