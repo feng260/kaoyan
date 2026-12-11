@@ -123,6 +123,9 @@ export async function chatComplete(options: ChatOptions): Promise<string> {
     // · 200 空 content 且是思考型模型(finish_reason=length + reasoning_content):
     //   思考把预算花光了,预算翻倍给足再试(上限 65536,覆盖 deepseek-reasoner 的输出上限)
     const HARD_CEILING = 65536
+    // 截断重试上限:每次重试都是完整计费,给两次机会(预算 ×4)足够覆盖细化/文档的体量
+    const MAX_LENGTH_RETRIES = 2
+    let lengthRetries = 0
     let budget = wantedMaxTokens
     let useJson = options.json === true
 
@@ -149,12 +152,22 @@ export async function chatComplete(options: ChatOptions): Promise<string> {
       content = typeof text === 'string' && text.trim() ? text : null
       // 每次拿到 200 都记一条:空内容触发的重试同样被厂商计费,不能漏
       recordLlmUsage(toUsageEvent(options, config.model, payload?.usage, content, contextual?.source ?? 'owner'))
-      if (content !== null) break
+      const finishReason = payload?.choices?.[0]?.finish_reason ?? 'unknown'
+      const reasoning = typeof message?.reasoning_content === 'string' ? message.reasoning_content : ''
+      if (content !== null) {
+        // 非空但被 max_tokens 截断:半截 JSON 只会让调用方解析失败并降级,提预算重试比直接降级划算
+        if (finishReason === 'length' && lengthRetries < MAX_LENGTH_RETRIES && budget < HARD_CEILING) {
+          lengthRetries += 1
+          budget = Math.min(HARD_CEILING, budget * 2)
+          console.warn(`[llm] ${options.feature} 输出被 max_tokens 截断,预算提到 ${budget} 重试`)
+          res = await send(buildBody(useJson, budget))
+          continue
+        }
+        break
+      }
 
       // 200 空响应:先怀疑 json_object 空壳(去掉约束),再怀疑思考型模型吃满预算(翻倍)。
       // 每次空响应都是一次完整计费调用,所以两档补救各只走一次,走完就带诊断报错。
-      const finishReason = payload?.choices?.[0]?.finish_reason ?? 'unknown'
-      const reasoning = typeof message?.reasoning_content === 'string' ? message.reasoning_content : ''
       const describe = `finish_reason=${finishReason}` +
         (reasoning.trim() ? `;reasoning_content ${reasoning.length} 字` : '')
       if (attempt < 4 && useJson) {

@@ -256,3 +256,53 @@ test('owner 上下文不吞掉 LLM_VISION_*:vision 请求走 env.llm.vision', as
     globalThis.fetch = original
   }
 })
+
+/** 记录每次请求体,按队列返回响应;队列用完则重复最后一条 */
+function stubBodies(responses: Array<{ content: string; finishReason: string }>) {
+  const bodies: Array<{ max_tokens: number; response_format?: unknown }> = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (_url: any, init: any) => {
+    bodies.push(JSON.parse(init.body))
+    const next = responses[Math.min(bodies.length - 1, responses.length - 1)]
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: next.content }, finish_reason: next.finishReason }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof fetch
+  return { bodies, restore: () => { globalThis.fetch = original } }
+}
+
+test('非空但被 max_tokens 截断:预算翻倍重试,拿到完整输出', async () => {
+  const { chatComplete } = await loadClient()
+  const stub = stubBodies([
+    { content: '{"weeks":[{"weekday":1', finishReason: 'length' },
+    { content: '{"weeks":[]}', finishReason: 'stop' },
+  ])
+  try {
+    const text = await chatComplete({
+      feature: 'plan_refine', json: true, maxTokens: 8000,
+      messages: [{ role: 'user', content: 'x' }],
+    })
+    assert.equal(text, '{"weeks":[]}')
+    assert.equal(stub.bodies.length, 2)
+    assert.equal(stub.bodies[0].max_tokens, 8000)
+    assert.equal(stub.bodies[1].max_tokens, 16000)
+  } finally {
+    stub.restore()
+  }
+})
+
+test('连续截断:最多提两次预算,仍截断就把最后一次内容交回去', async () => {
+  const { chatComplete } = await loadClient()
+  const stub = stubBodies([{ content: '{"weeks":[{"weekday":1', finishReason: 'length' }])
+  try {
+    const text = await chatComplete({
+      feature: 'plan_refine', json: true, maxTokens: 8000,
+      messages: [{ role: 'user', content: 'x' }],
+    })
+    assert.equal(text, '{"weeks":[{"weekday":1')
+    assert.deepEqual(stub.bodies.map(body => body.max_tokens), [8000, 16000, 32000])
+  } finally {
+    stub.restore()
+  }
+})
