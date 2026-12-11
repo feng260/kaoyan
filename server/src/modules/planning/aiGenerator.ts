@@ -10,7 +10,6 @@ import {
   buildPlanSpec,
   compilePlanSpec,
   issuesSummary,
-  repairHintForStage,
   repairPlanSpec,
   verifyPlanSpec,
   type PlanSpec,
@@ -620,7 +619,7 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   let { spec, plan, verification } = rebuild()
   console.log(`[planning] 初版计划:${plan.items.length} 条计划项,校验问题 ${verification.issues.length} 个`)
 
-  // 迭代闭环:确定性校验 → 定向修复 → LLM 评审 → 只重写被点名的阶段。
+  // 迭代闭环:确定性校验 → 定向修复;评审只作参考、不再触发阶段重写(2026-12-11 起)。
   // 最多两轮,避免模型/网络抖动把一次生成拖成无限循环。
   const maxRounds = 2
   for (let round = 1; round <= maxRounds; round++) {
@@ -647,54 +646,14 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
     const verdict = await critiquePlan({ spec, plan, verification, confirmedSubjects })
     if (!verdict) break
     console.log(`[planning] 计划评审 ${verdict.score} 分 ${verdict.approved ? '通过' : '需要修改'}:${verdict.summary}`)
-    if (verdict.approved) break
-
-    const fixIndexes = [...new Set(verdict.issues
-      .map(issue => (issue.stage ?? 0) - 1)
-      .filter(index => index >= 0 && index < ranges.length))]
-    if (fixIndexes.length === 0) break
-
-    // 只重跑被点名的阶段:把确定性校验与评审意见合成该阶段的 repairHint
-    report(84, 'repairing', `按评审意见重写 ${fixIndexes.length} 个阶段`)
-    const refined = await Promise.allSettled(fixIndexes.map(async index => {
-      const hint = [
-        repairHintForStage(verification, index),
-        ...verdict.issues.filter(issue => (issue.stage ?? 0) - 1 === index).map(issue => `- ${issue.fix}`),
-      ].filter(Boolean).join('\n')
-      const fallbackHint = hint || verdict.summary || '请提升这一阶段的递进与任务具体度'
-      const variants = kbActive
-        ? await refineOneStage(index, spec, fallbackHint)
-        : await refineStageToWeeks({
-          stage: ranges[index],
-          brief,
-          confirmedSubjects,
-          weakSubjects: input.weakSubjects.filter(Boolean),
-          targetType: input.targetType,
-          weeklyTargetMinutes: Math.round(
-            spec.stages[index].weeks.reduce((sum, week) => sum + week.targetMinutes, 0) / Math.max(1, spec.stages[index].weeks.length)),
-          subjectMix: spec.stages[index].subjectMix,
-          phase: spec.stages[index].phase,
-          repairHint: fallbackHint,
-        })
-      return { index, variants }
-    }))
-    let changed = false
-    for (const result of refined) {
-      if (result.status === 'fulfilled' && result.value.variants.some(variant => variant.length > 0)) {
-        ranges[result.value.index].weekVariants = result.value.variants
-        changed = true
-      } else if (result.status === 'rejected') {
-        console.warn('[planning] 阶段重写失败,保留原安排:', (result.reason as Error)?.message ?? result.reason)
-      }
-    }
-    if (!changed) break
-    report(88, 'compiling', '正在重新编译逐日计划')
-    ;({ spec, plan, verification } = rebuild())
+    // 评审只作参考:三轮实测「按评审重写」后评分两次反降(68→58、74→72),每次重写
+    // 还要白付一遍阶段细化;确定性校验已覆盖容量/覆盖/里程碑,评审意见留在日志供复盘。
+    break
   }
 
-  // 最后一轮「按评审重写」之后的 rebuild 不会再经过上面的 repair：
-  // 交付前补跑一次确定性修复，欠量、章节漏排、THIN_DAY 这类代码能修的问题
-  // 不能跟着半成品进落库闸（service 会以欠排/超排拒收，用户白等三次生成）。
+  // 交付前再跑一次确定性修复:循环可能因评审结束或两轮用尽而退出,
+  // 欠量、章节漏排、THIN_DAY 这类代码能修的问题不能跟着半成品进落库闸
+  // (service 会以欠排/超排拒收,用户白等三次生成)。
   const finalRepair = repairPlanSpec(spec, verification)
   if (finalRepair.actions.length > 0) {
     spec = finalRepair.spec

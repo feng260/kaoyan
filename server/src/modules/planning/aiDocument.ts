@@ -37,7 +37,7 @@ export type AiDocumentInput = {
 
 /** 少于这个章数就不值得展示:半份计划书比没有更让人困惑 */
 const MIN_CHAPTERS = 4
-const DOC_TIMEOUT_MS = 180_000
+const DOC_TIMEOUT_MS = 300_000
 /**
  * 单段文档的 max_tokens。分段本身就是为了不撞上限,这里再显式给一个足够宽的值,
  * 让「概述段(6 张卡片 + 目标分表)」和「各科段(每科一张表)」都能完整吐完;
