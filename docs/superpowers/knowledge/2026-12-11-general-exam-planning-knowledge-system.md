@@ -241,16 +241,21 @@ type GoalProfile = {
 
 ---
 
-## 8. 实施状态（P0，2026-12-11）
+## 8. 实施状态（P0/P1/P2，2026-12-11）
 
-P0 已落地到代码（工作树，待提交）：
+P0/P1/P2 已落地到代码（工作树，待提交）：
 
-- 新增 `server/src/modules/planning/goalProfiles.ts`：`GoalProfile` + `PhaseMixCurve` + 考研/考公两套规则（考研按 playbook 匹配，考公按「行测/申论/公基」别名匹配）。
-- `planSpec.subjectMixFor` 在预算份额上叠加阶段因子，并在阶段内归一；科目总量仍以考生确认的预算为上限，阶段倾斜不突破总预算。
-- `eval.ts` 新增 `phaseTilt`（基础期 vs 冲刺期科目分布的总变差距离）与 `phaseTiltBySubject`；评测快照同步输出。
-- 离线仿真（考研-180-四科，同一 fixture/预算）：基础期 数学 38.4% / 英语 22.2% / 政治 11.2% / 408 28.2% → 冲刺期 数学 30.4% / 英语 23.2% / 政治 21.9% / 408 24.5%；`phaseTilt=0.13`，政治 +12pp、数学 −8pp；修复后四科 7996/4997/3497/5998 分钟，0 校验问题。
-- 验证：服务端 497 个测试、typecheck、build 全过。
-- 长周期兜底：骨架不足 3 段时用压缩三段原型（`ensureStageCoverage`）。v44 实测（模型给 2 段被兜底）：0 error / 0 warn、coverage 1.0、drift 0、overflow 6，`phaseTilt=0.17`（政治 +9pp、英语 +8pp、408 −12pp、数学 −5pp），四科 8000/5000/3495/5990。
+- 新增 `server/src/modules/planning/goalProfiles.ts`：`GoalProfile` + `PhaseMixCurve`。覆盖考研/考公/法考/专升本，以及通过科目签名识别的教资/CPA/雅思/四六级（产品只有「其他」入口时也能匹配）；每条 profile 带 `reviewCadence`。
+- `subjectMixFor` 在预算份额上叠加阶段因子，并在阶段内归一；科目总量仍以考生确认的预算为上限，阶段倾斜不突破总预算。
+- 新增 `server/src/modules/planning/goalStages.ts`：目标类型阶段原型库（考公 4 段/法考 4 段/专升本/教资/CPA 3 段/雅思/四六级 3 段），骨架提示词与两段兜底共用；180 天计划不再被暗示成 2 段。
+- 新增内容包 `knowledge/fakao.ts`（民法/刑法/行政法/理论法/商经法/三国法/刑诉/民诉）与 `knowledge/zhuanshengben.ts`（英语/政治/大学语文/高等数学），已注册；其他目标没有固定科目结构的走通用 playbook。
+- P2 复习节奏：按 profile 注入每周错题回炉（30 分钟）、每四周真题模考（90 分钟）、阶段末闭卷自测（45 分钟）；在预算裁剪前注入并优先保留，参与总量守恒；新增 `cadenceCoverage` 指标。
+- 里程碑修复：总量已满但截止前分布不足时，把截止日后的同科分钟前移（净总量不变）；里程碑允许一个 15 分钟取整档位，与总量欠排同口径。
+- 验证：服务端 508 个测试、typecheck、build 全过；离线仿真（法考 180 天 8 科、专升本 150 天 4 科、雅思 120 天 4 科）——法考 ok（2 条 CHAPTER_MISSING 警告、cadence 0.93）、专升本 ok（0 问题、cadence 1.0）、雅思 ok（0 问题、phaseTilt 0.18、cadence 0.89）。按用户要求未再跑付费评测。
+
+待办：
+- 教资/CPA/雅思/四六级的固定内容包（目前通过「其他」+科目签名使用通用 playbook，缺章节级覆盖）；
+- `phaseTilt`/`cadenceCoverage` 在真实 LLM 下的分布仍需后续抽样观察（本次未付费）。
 
 待办：
 - P1：法考、教资、CPA/中级、雅思、四六级、专升本的 `GoalProfile` 与通用阶段原型库；

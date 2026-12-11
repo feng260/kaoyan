@@ -27,7 +27,7 @@ export type SubjectPack = {
 }
 
 export type ExamPack = {
-  targetType: '考研' | '考公'
+  targetType: '考研' | '专升本' | '考公' | '法考' | '其他'
   version: number
   subjects: SubjectPack[]
 }

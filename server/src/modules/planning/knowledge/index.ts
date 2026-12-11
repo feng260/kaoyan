@@ -1,6 +1,8 @@
 import type { ChapterKind, ChapterNode, ExamPack, SubjectPack } from './types'
 import { kaoyanPack } from './kaoyan'
 import { kaogongPack } from './kaogong'
+import { fakaoPack } from './fakao'
+import { zhuanshengbenPack } from './zhuanshengben'
 
 export const CHAPTER_KINDS: ChapterKind[] = ['learn', 'practice', 'review']
 export const MAX_CHAPTER_TITLE = 32
@@ -77,7 +79,7 @@ function loadPacks(packs: ExamPack[]): ExamPack[] {
   return valid
 }
 
-const PACKS = loadPacks([kaoyanPack, kaogongPack])
+const PACKS = loadPacks([kaoyanPack, kaogongPack, fakaoPack, zhuanshengbenPack])
 
 export function registeredPacks(): ExamPack[] {
   return [...PACKS]

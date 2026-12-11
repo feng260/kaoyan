@@ -5,7 +5,8 @@ import { generatePlanDocument } from './aiDocument'
 import { refineStageToWeeks } from './refineStage'
 import { KAOYAN_KNOWN_SUBJECT_NAMES, PLAN_STRUCTURE_EXEMPLAR } from './planExemplar'
 import { briefIsEmpty, briefToPrompt, documentMatchesSubjects, netAvailableMinutes, weekParityForDate, type PlanBrief, type PlanDocument } from './document'
-import { phaseOfStage, playbookPrompt, stageArchetypes } from './playbooks'
+import { phaseOfStage, playbookPrompt } from './playbooks'
+import { stageArchetypesForGoal, suggestedStageCount } from './goalStages'
 import {
   buildPlanSpec,
   compilePlanSpec,
@@ -167,11 +168,14 @@ function buildUserPrompt(input: AiPlanningInput): string {
       '请务必修正该问题后重新输出完整骨架;其余部分可以沿用上一轮的合理内容。')
   }
   // 优秀计划的结构范例只对考研注入:考公/法考有自己的阶段逻辑,硬塞考研范例只有干扰
+  const subjects = input.brief?.examSubjects.map(subject => subject.name) ?? []
   if (input.targetType === '考研') {
     lines.push('', PLAN_STRUCTURE_EXEMPLAR)
-    lines.push('', playbookPrompt(input.brief?.examSubjects.map(subject => subject.name) ?? [],
-      input.targetType, Math.min(5, Math.max(2, Math.ceil(totalDays / 120)))))
   }
+  // 阶段原型按目标类型注入(考研/考公/法考/专升本/教资/CPA/雅思/四六级),不再只服务考研
+  lines.push('', playbookPrompt(subjects, input.targetType,
+    suggestedStageCount(input.targetType, totalDays, subjects),
+    stageArchetypesForGoal(input.targetType, totalDays, subjects)))
   lines.push('', `请输出从 ${fmt(today)} 到 ${fmt(addDays(exam, -1))} 的备考计划骨架。`)
   return lines.join('\n')
 }
@@ -301,10 +305,10 @@ function isoWeekday(d: Date): number {
  * 表现为章节漂移、跨阶段溢出和最后一周堆任务（2026-12-11 v43 实测）。
  * 用压缩三段原型重排,保证 learn/practice/review 各有阶段落点。
  */
-export function ensureStageCoverage(stages: AiStage[], targetType: string, today: Date, exam: Date): AiStage[] {
+export function ensureStageCoverage(stages: AiStage[], targetType: string, today: Date, exam: Date, subjects: string[] = []): AiStage[] {
   const totalDays = diffDays(exam, today)
   if (stages.length >= 3 || totalDays < 90) return stages
-  const archetypes = stageArchetypes(targetType, 179)
+  const archetypes = stageArchetypesForGoal(targetType, Math.min(totalDays, 119), subjects)
   let cursor = today
   const synthetic: AiStage[] = archetypes.map(archetype => {
     const days = Math.max(1, Math.round(totalDays * archetype.ratio))
@@ -528,7 +532,7 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   // 备考天数不足以容纳模型的全部阶段时(考试日期很近),只保留时间上最后的几段:
   // 临考时冲刺/模考的模板比基础段的更有用,也避免「每段至少 1 天」把计划推到考后。
   const usable = stages.slice(-Math.max(1, diffDays(exam, today)))
-  const ranges = layoutStages(ensureStageCoverage(usable, input.targetType, today, exam), today, exam)
+  const ranges = layoutStages(ensureStageCoverage(usable, input.targetType, today, exam, brief.examSubjects.map(subject => subject.name)), today, exam)
   const confirmedSubjects = brief.examSubjects.map(subject => subject.name)
   const title = typeof parsed.title === 'string' && parsed.title.trim()
     ? parsed.title.trim().slice(0, 32)

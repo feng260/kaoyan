@@ -135,6 +135,7 @@ function buildSnapshot(startedAt: string, runs: number, fixtures: FixtureResult[
         stretchSplitUnits: summarize(fixture.runs.map(run => run.metrics.stretchSplitUnits)),
         personalityTilt: summarize(fixture.runs.map(run => run.metrics.personalityTilt)),
         phaseTilt: summarize(fixture.runs.map(run => run.metrics.phaseTilt)),
+        cadenceCoverage: summarize(fixture.runs.map(run => run.metrics.cadenceCoverage)),
       },
       subjects: fixture.runs[0]?.metrics.subjects ?? [],
       issuesByCode: fixture.runs[0]?.metrics.issuesByCode ?? {},

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { chapterTitleOf, nodeOf, orderedChapterIds, packChapterOptions, packForTarget, subjectPackFor, validatePack } from './index'
 import { kaoyanPack } from './kaoyan'
 import { kaogongPack } from './kaogong'
+import { fakaoPack } from './fakao'
+import { zhuanshengbenPack } from './zhuanshengben'
 import type { ExamPack, SubjectPack } from './types'
 
 function testPack(): ExamPack {
@@ -80,4 +82,21 @@ test('考公内容包：结构合法、行测/申论别名命中', () => {
   assert.equal(subjectPackFor('考公', '行政职业能力测验')?.name, '行测')
   assert.equal(subjectPackFor('考公', '申论写作')?.name, '申论')
   assert.equal(subjectPackFor('考公', '数学一'), null)
+})
+
+test('法考内容包：八科结构合法、预设科目别名命中', () => {
+  assert.deepEqual(validatePack(fakaoPack), [])
+  assert.equal(packForTarget('法考')?.targetType, '法考')
+  assert.equal(subjectPackFor('法考', '民法')?.name, '民法')
+  assert.equal(subjectPackFor('法考', '商经知')?.name, '商经法')
+  assert.equal(subjectPackFor('法考', '刑诉')?.name, '刑诉')
+  assert.equal(subjectPackFor('法考', '高数'), null)
+})
+
+test('专升本内容包：公共课结构合法、预设科目别名命中', () => {
+  assert.deepEqual(validatePack(zhuanshengbenPack), [])
+  assert.equal(packForTarget('专升本')?.targetType, '专升本')
+  assert.equal(subjectPackFor('专升本', '英语')?.name, '英语')
+  assert.equal(subjectPackFor('专升本', '高数')?.name, '高等数学')
+  assert.equal(subjectPackFor('专升本', '申论'), null)
 })

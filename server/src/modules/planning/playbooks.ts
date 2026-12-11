@@ -394,9 +394,13 @@ export function phaseOfStage(stageIndex: number, stageCount: number): PlaybookPh
 }
 
 /** 把知识库压成 prompt 片段:只给当前考试科目相关的部分,避免无关内容干扰 */
-export function playbookPrompt(confirmedSubjects: string[], targetType: string, stageCount: number): string {
+export function playbookPrompt(
+  confirmedSubjects: string[],
+  targetType: string,
+  stageCount: number,
+  archetypes: StageArchetype[] = stageArchetypes(targetType, 365),
+): string {
   const lines: string[] = ['【该考试类型的通用备考规律(只学结构与顺序,不得照抄具体书目)】']
-  const archetypes = stageArchetypes(targetType, 365)
   lines.push(`阶段原型:${archetypes.map(a => `${a.name}(${Math.round(a.ratio * 100)}%):${a.strategy}`).join('；')}`)
   if (stageCount < archetypes.length) {
     lines.push(`本次只有 ${stageCount} 个阶段:把相邻阶段合并,但必须保留「基础→强化→冲刺」的递进。`)

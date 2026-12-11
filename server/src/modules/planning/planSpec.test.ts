@@ -8,6 +8,7 @@ import type { SyllabusPlan } from './knowledge/syllabus'
 import {
   buildPlanSpec,
   compilePlanSpec,
+  moveMinutesBeforeMilestone,
   repairPlanSpec,
   verifyPlanSpec,
   type PlanSpec,
@@ -431,7 +432,7 @@ test('syllabus: 无周变体时兜底合成为单元任务，编译后带章节�
     stages: stagesFor(start, exam, () => []), syllabus,
   })
   assert.equal(spec.syllabus, syllabus)
-  const mathTasks = spec.stages[0].weeks[0].tasks.filter(task => task.subject === '数学二')
+  const mathTasks = spec.stages[0].weeks[0].tasks.filter(task => task.subject === '数学二' && !task.cadence)
   assert.ok(mathTasks.length > 0)
   assert.ok(mathTasks.every(task => task.chapterId === 'math.limit'))
   assert.ok(mathTasks.every(task => task.title.includes('极限与连续')))
@@ -489,6 +490,38 @@ test('阶段配比: 考研政治冲刺占比高于基础期，数学相反，阶
     const total = stage.subjectMix.reduce((sum, item) => sum + item.share, 0)
     assert.ok(Math.abs(total - 1) < 1e-9, `占比合计 ${total}`)
   }
+})
+
+test('里程碑前移: 总量不变，把截止日后的分钟挪到截止日之前', () => {
+  const spec = baseSpec()
+  const subject = spec.subjects[0]
+  const deadline = spec.stages[0].weeks[2].endDate
+  // 强制一个很大的里程碑目标，确保走「前移」而不是「有预算余量补量」
+  subject.milestoneBudgetMinutes = 100_000
+  const before = compilePlanSpec(spec).items
+    .filter(item => item.subject === subject.name && item.planDate.toISOString().slice(0, 10) <= deadline)
+    .reduce((sum, item) => sum + item.minutes, 0)
+  const totalBefore = compilePlanSpec(spec).items
+    .filter(item => item.subject === subject.name)
+    .reduce((sum, item) => sum + item.minutes, 0)
+  const moved = moveMinutesBeforeMilestone(spec, subject.name, deadline)
+  assert.ok(moved > 0, `moved=${moved}`)
+  const plan = compilePlanSpec(spec)
+  const beforeAfter = plan.items
+    .filter(item => item.subject === subject.name && item.planDate.toISOString().slice(0, 10) <= deadline)
+    .reduce((sum, item) => sum + item.minutes, 0)
+  const totalAfter = plan.items.filter(item => item.subject === subject.name).reduce((sum, item) => sum + item.minutes, 0)
+  assert.ok(beforeAfter > before, `${beforeAfter} vs ${before}`)
+  assert.ok(Math.abs(totalAfter - totalBefore) <= 5, `${totalAfter} vs ${totalBefore}`)
+})
+
+test('复习节奏: 有 GoalProfile 的计划每周有错题回炉，阶段末有闭卷自测', () => {
+  const spec = baseSpec()
+  const weeks = spec.stages.flatMap(stage => stage.weeks)
+  const weekly = weeks.filter(week => week.tasks.some(task => task.cadence === 'weekly'))
+  assert.ok(weekly.length >= Math.ceil(weeks.length * 0.8), `weekly ${weekly.length}/${weeks.length}`)
+  assert.ok(weeks.some(week => week.tasks.some(task => task.cadence === 'selftest')))
+  assert.ok(weeks.some(week => week.tasks.some(task => task.cadence === 'mock')))
 })
 
 test('预算版: 周目标按预算摊回各周，总和等于 targetMinutes', () => {

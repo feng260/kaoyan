@@ -57,6 +57,8 @@ export type PlanMetrics = {
   phaseTilt: number
   /** 逐科：冲刺期占比 − 基础期占比（0–1）；政治/套卷类应为正，数学等基础科应为负 */
   phaseTiltBySubject: Record<string, number>
+  /** 有复习节奏任务（错题回炉/模考/阶段自测）的周占比；没有 GoalProfile 的计划为 0 */
+  cadenceCoverage: number
 }
 
 function iso(d: Date): string {
@@ -252,6 +254,10 @@ export function evaluatePlan(spec: PlanSpec, plan: GeneratedPlan): PlanMetrics {
     issuesByCode[issue.code] = (issuesByCode[issue.code] ?? 0) + 1
   }
   const phaseTilt = phaseMixTilt(spec, plan)
+  const allWeeks = spec.stages.flatMap(stage => stage.weeks)
+  const cadenceCoverage = allWeeks.length
+    ? round2(allWeeks.filter(week => week.tasks.some(task => task.cadence)).length / allWeeks.length)
+    : 0
 
   return {
     horizonDays: diffDays(new Date(`${spec.examDate}T00:00:00.000Z`), new Date(`${spec.startDate}T00:00:00.000Z`)),
@@ -276,6 +282,7 @@ export function evaluatePlan(spec: PlanSpec, plan: GeneratedPlan): PlanMetrics {
     stretchSplitUnits: spec.syllabus?.stretchSplitUnits ?? 0,
     phaseTilt: phaseTilt.tilt,
     phaseTiltBySubject: phaseTilt.bySubject,
+    cadenceCoverage,
   }
 }
 

@@ -1188,7 +1188,8 @@ function assertGeneratedPlanValid(
       const before = generated.items
         .filter(item => item.subject === subject.name && dateOnly(item.planDate) <= subject.milestoneDate)
         .reduce((sum, item) => sum + item.minutes, 0)
-      if (!subject.estimated && before + 1 < subject.milestoneBudgetMinutes) {
+      // 与校验器同口径:任务按 5 分钟粒度排，允许一个最小任务档位的取整误差
+      if (!subject.estimated && before + 15 < subject.milestoneBudgetMinutes) {
         fail(`${subject.name}「${subject.milestone}」在 ${subject.milestoneDate} 前差 ${subject.milestoneBudgetMinutes - before} 分钟`)
       }
     }

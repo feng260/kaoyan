@@ -18,7 +18,7 @@ import {
   type PlanBrief,
 } from './document'
 import { REVIEW_SUBJECT, budgetView, type PlanBudget, type PlanBudgetView } from './planBudget'
-import { goalProfileFor, phaseFactorFor } from './goalProfiles'
+import { resolveGoalProfile, phaseFactorFor, type GoalProfile } from './goalProfiles'
 import type { SyllabusPlan, SyllabusUnit } from './knowledge/syllabus'
 
 /**
@@ -73,6 +73,8 @@ export type SpecTask = {
   mastered?: boolean
   /** 模型引用了一个本周没有排的章节（漂移标记，只用于指标） */
   rawChapter?: string
+  /** 复习节奏任务：每周错题回炉 / 每月模考 / 阶段末闭卷自测 */
+  cadence?: 'weekly' | 'mock' | 'selftest'
 }
 
 export type SpecWeek = {
@@ -225,12 +227,11 @@ function normalizeSubjectList(input: BuildPlanSpecInput): SpecSubject[] {
   return subjects
 }
 
-function subjectMixFor(subjects: SpecSubject[], phase: SpecPhase, targetType: string): SpecSubjectShare[] {
+function subjectMixFor(subjects: SpecSubject[], phase: SpecPhase, profile: GoalProfile | null): SpecSubjectShare[] {
   // 有逐科预算时,配比必须服从预算:考生确认的剩余分钟才是各科目标,
   // 用知识库权重算占比会让政治这类「低权重但确有剩余量」的科目系统性欠排。
   // 在此基础上叠加 GoalProfile 的阶段因子:同一科在不同阶段的相对权重不同,
   // 但科目总量仍以预算为上限(阶段倾斜不突破总预算)。
-  const profile = goalProfileFor(targetType)
   const budgetTotal = subjects.reduce((sum, subject) => sum + Math.max(0, subject.budgetMinutes), 0)
   const values = subjects.map(subject => {
     const factor = phaseFactorFor(profile, subject.name, phase)
@@ -460,6 +461,8 @@ function applyBudgetCaps(stages: SpecStage[], subjects: SpecSubject[], budget: P
       }
       let sum = tasks.reduce((totalMinutes, task) => totalMinutes + task.minutes, 0)
       for (let index = tasks.length - 1; index >= 1 && sum > weekCap; index--) {
+        // 复习节奏任务优先保留:它们承担的是学习科学里的间隔/检索机制
+        if (tasks[index].cadence) continue
         sum -= tasks[index].minutes
         const position = week.tasks.indexOf(tasks[index])
         if (position >= 0) week.tasks.splice(position, 1)
@@ -486,8 +489,53 @@ function applyBudgetCaps(stages: SpecStage[], subjects: SpecSubject[], budget: P
   }
 }
 
+/** 确定性复习节奏：每周错题回炉、每四周一次模考、阶段末闭卷自测（在预算裁剪之前注入，参与总量守恒） */
+function applyReviewCadence(
+  stage: SpecStage,
+  profile: GoalProfile | null,
+  subjects: SpecSubject[],
+  brief: PlanBrief,
+  dayCaps: Map<string, number> | undefined,
+  syllabus: SyllabusPlan | null,
+): void {
+  const cadence = profile?.cadence
+  if (!cadence || subjects.length === 0) return
+  const primary = [...subjects].sort((a, b) => b.budgetMinutes - a.budgetMinutes || b.weight - a.weight)[0]
+  for (const week of stage.weeks) {
+    const days: Array<{ weekday: number; cap: number; used: number; count: number }> = []
+    for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
+      const date = fromIso(day)
+      const cap = dayCaps?.get(day) ?? netAvailableMinutes(brief, date)
+      const weekday = isoWeekday(date)
+      const tasks = week.tasks.filter(task => task.weekday === weekday)
+      days.push({ weekday, cap, used: tasks.reduce((sum, task) => sum + task.minutes, 0), count: tasks.length })
+    }
+    const minutesBySubject = new Map<string, number>()
+    for (const task of week.tasks) minutesBySubject.set(task.subject, (minutesBySubject.get(task.subject) ?? 0) + task.minutes)
+    const dominant = [...minutesBySubject.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? primary.name
+    const add = (kind: 'weekly' | 'mock' | 'selftest', subject: string, minutes: number, label: string) => {
+      const day = [...days]
+        .filter(item => item.count < MAX_TASKS_PER_DAY && item.cap - item.used >= minutes)
+        .sort((a, b) => (b.cap - b.used) - (a.cap - a.used))[0]
+      if (!day) return
+      const title = clipTitle(`${subject}:${label}`)
+      if (week.tasks.some(task => task.weekday === day.weekday && task.subject === subject && task.title === title)) return
+      week.tasks.push({
+        weekday: day.weekday, subject, title, minutes, cadence: kind,
+        ...chapterFieldsForSyllabus(syllabus, subject, week, week.index + minutes, title),
+      })
+      day.used += minutes
+      day.count += 1
+    }
+    if (cadence.weeklyReview && week.tasks.length >= 2) add('weekly', dominant, 30, '本周错题回炉(只做标记题)')
+    if (cadence.monthlyMock && (week.index + 1) % 4 === 0) add('mock', primary.name, 90, '真题套卷限时(按考试时段)')
+    if (cadence.stageSelfTest && week.index === stage.weeks.length - 1) add('selftest', dominant, 45, '闭卷自测(默写核心框架)')
+  }
+}
+
 export function buildPlanSpec(input: BuildPlanSpecInput): PlanSpec {
   const subjects = normalizeSubjectList(input)
+  const profile = resolveGoalProfile(input.targetType, subjects.map(subject => subject.name))
   const stages: SpecStage[] = input.stages.map((stage, index) => {
     const phase = phaseOfStage(index, input.stages.length)
     const specStage: SpecStage = {
@@ -498,10 +546,11 @@ export function buildPlanSpec(input: BuildPlanSpecInput): PlanSpec {
       endDate: iso(stage.endDate),
       sortOrder: stage.sortOrder,
       phase,
-      subjectMix: subjectMixFor(subjects, phase, input.targetType),
+      subjectMix: subjectMixFor(subjects, phase, profile),
       weeks: [],
     }
     specStage.weeks = buildStageWeeks(specStage, subjects, input.brief, stage.weekVariants ?? [], stage.startDate, stage.endDate, input.syllabus ?? null)
+    applyReviewCadence(specStage, profile, subjects, input.brief, input.budget?.dayCap, input.syllabus ?? null)
     return specStage
   })
   if (input.budget) applyBudgetCaps(stages, subjects, input.budget)
@@ -856,7 +905,8 @@ export function verifyPlanSpec(spec: PlanSpec, plan: GeneratedPlan): SpecVerific
     const before = plan.items
       .filter(item => item.subject === subject.name && dateOf(item.planDate) <= subject.milestoneDate)
       .reduce((sum, item) => sum + item.minutes, 0)
-    if (before < milestoneTarget) {
+    // 任务按 5 分钟粒度排,允许一个最小任务档位的取整误差(与总量欠排同口径)
+    if (before + MIN_TASK_MINUTES < milestoneTarget) {
       issues.push({
         code: 'MILESTONE_GAP', severity: 'error', subject: subject.name, date: subject.milestoneDate,
         message: `${subject.name}「${subject.milestone}」在 ${subject.milestoneDate} 前只排了 ${before} 分钟,还差 ${milestoneTarget - before} 分钟`,
@@ -903,9 +953,9 @@ function overTotalCap(spec: PlanSpec, extra: number): boolean {
 }
 
 /** 本周该科可挂的章节单元（用于给确定性补排的任务补章节标签，避免它们变成章节漂移） */
-function chapterFieldsForWeek(spec: PlanSpec, subject: string, week: SpecWeek, seed: number, title: string): Partial<SpecTask> {
-  if (!spec.syllabus) return {}
-  const units = (spec.syllabus.subjects.find(entry => entry.subject === subject)?.units ?? [])
+function chapterFieldsForSyllabus(syllabus: SyllabusPlan | null, subject: string, week: SpecWeek, seed: number, title: string): Partial<SpecTask> {
+  if (!syllabus) return {}
+  const units = (syllabus.subjects.find(entry => entry.subject === subject)?.units ?? [])
     .filter(unit => unit.weekStart === week.startDate)
   if (units.length === 0) return {}
   const matched = units.find(unit =>
@@ -916,6 +966,10 @@ function chapterFieldsForWeek(spec: PlanSpec, subject: string, week: SpecWeek, s
     chapterId: unit.chapterIds[0], chapterTitle: unit.chapterTitles[0],
     chapterKind: unit.kind, mastered: unit.mastered,
   }
+}
+
+function chapterFieldsForWeek(spec: PlanSpec, subject: string, week: SpecWeek, seed: number, title: string): Partial<SpecTask> {
+  return chapterFieldsForSyllabus(spec.syllabus ?? null, subject, week, seed, title)
 }
 
 /** 本周容量最大的星期:补任务时优先塞进真正有空的那天 */
@@ -959,6 +1013,82 @@ function appendTask(spec: PlanSpec, stageIndex: number, weekIndex: number, subje
   Object.assign(task, chapterFieldsForWeek(spec, subject, week, seed, task.title))
   week.tasks.push(task)
   return true
+}
+
+/**
+ * 把某科截止日后的分钟前移到截止日前：先缩后面、再补前面，净总量不变。
+ * 用于「总量已经排满、但里程碑前分布不足」的情况（修复只增不减时补不进去）。
+ */
+export function moveMinutesBeforeMilestone(spec: PlanSpec, subject: string, deadline: string): number {
+  if (!deadline) return 0
+  const subjectSpec = spec.subjects.find(item => item.name === subject)
+  if (!subjectSpec || subjectSpec.milestoneBudgetMinutes <= 0) return 0
+  const beforeMinutes = () => compilePlanSpec(spec).items
+    .filter(item => item.subject === subject && dateOf(item.planDate) <= deadline)
+    .reduce((sum, item) => sum + item.minutes, 0)
+  const gap = subjectSpec.milestoneBudgetMinutes - beforeMinutes()
+  if (gap < MIN_TASK_MINUTES) return 0
+
+  // 1) 从截止日后的同科普通任务里缩出分钟（复习节奏任务不动）
+  let pool = 0
+  const trims: Array<{ task: SpecTask; cut: number }> = []
+  for (const stage of spec.stages) {
+    for (const week of stage.weeks) {
+      for (const task of week.tasks) {
+        if (pool >= gap) break
+        if (task.subject !== subject || task.cadence) continue
+        const day = addIsoDays(week.startDate, task.weekday - 1)
+        if (day <= deadline) continue
+        const cut = Math.min(task.minutes - MIN_TASK_MINUTES, Math.floor((gap - pool) / 5) * 5)
+        if (cut <= 0) continue
+        task.minutes -= cut
+        pool += cut
+        trims.push({ task, cut })
+      }
+    }
+  }
+  if (pool < MIN_TASK_MINUTES) return 0
+
+  // 2) 在截止日前找有余量的日子补同科任务
+  let filled = 0
+  for (const [stageIndex, stage] of spec.stages.entries()) {
+    for (const week of stage.weeks) {
+      if (filled >= pool) break
+      const days: Array<{ weekday: number; free: number; count: number }> = []
+      for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
+        if (day > deadline) break
+        const weekday = isoWeekday(fromIso(day))
+        const cap = schedulableMinutes(spec, day, fromIso(day))
+        const tasks = week.tasks.filter(task => task.weekday === weekday)
+        days.push({ weekday, free: cap - tasks.reduce((sum, task) => sum + task.minutes, 0), count: tasks.length })
+      }
+      days.sort((a, b) => b.free - a.free)
+      for (const day of days) {
+        if (filled >= pool) break
+        if (day.count >= MAX_TASKS_PER_DAY || day.free < MIN_TASK_MINUTES) continue
+        const minutes = Math.min(45, Math.floor(day.free / 5) * 5, Math.floor((pool - filled) / 5) * 5)
+        if (minutes < MIN_TASK_MINUTES) continue
+        const seed = week.tasks.length + week.index * 13 + stageIndex * 5
+        const task = plannerTask(subject, stage.phase, seed, day.weekday, minutes)
+        if (!task) continue
+        if (week.tasks.some(item => item.weekday === task.weekday && item.subject === task.subject && item.title === task.title)) continue
+        Object.assign(task, chapterFieldsForWeek(spec, subject, week, seed, task.title))
+        week.tasks.push(task)
+        day.free -= minutes
+        day.count += 1
+        filled += minutes
+      }
+    }
+  }
+
+  // 3) 没补完的分钟还回原任务，保持净总量不变
+  let restore = pool - filled
+  for (let index = trims.length - 1; index >= 0 && restore >= 5; index--) {
+    const back = Math.min(trims[index].cut, restore)
+    trims[index].task.minutes += back
+    restore -= back
+  }
+  return filled
 }
 
 /** 补一条"指定单元"的确定性任务：标题沿用该阶段动作模板，章节字段钉死在该单元上 */
@@ -1215,6 +1345,9 @@ export function repairPlanSpec(spec: PlanSpec, verification: SpecVerification): 
         }
       }
     }
+    // 总量已排满时补不进去:把截止日后的分钟前移，净总量不变
+    const moved = moveMinutesBeforeMilestone(next, subject, issue.date ?? '')
+    if (moved > 0) addAction(`把 ${subject} 截止日后的 ${moved} 分钟前移到里程碑前`)
   }
 
   // 逐科总量兜底:前面只补了"整段消失/某周太薄"的零头,这里按编译后的真实排量补齐
