@@ -18,6 +18,7 @@ import {
   type PlanBrief,
 } from './document'
 import { REVIEW_SUBJECT, budgetView, type PlanBudget, type PlanBudgetView } from './planBudget'
+import { goalProfileFor, phaseFactorFor } from './goalProfiles'
 import type { SyllabusPlan, SyllabusUnit } from './knowledge/syllabus'
 
 /**
@@ -224,19 +225,23 @@ function normalizeSubjectList(input: BuildPlanSpecInput): SpecSubject[] {
   return subjects
 }
 
-function subjectMixFor(subjects: SpecSubject[], phase: SpecPhase): SpecSubjectShare[] {
+function subjectMixFor(subjects: SpecSubject[], phase: SpecPhase, targetType: string): SpecSubjectShare[] {
   // 有逐科预算时,配比必须服从预算:考生确认的剩余分钟才是各科目标,
   // 用知识库权重算占比会让政治这类「低权重但确有剩余量」的科目系统性欠排。
+  // 在此基础上叠加 GoalProfile 的阶段因子:同一科在不同阶段的相对权重不同,
+  // 但科目总量仍以预算为上限(阶段倾斜不突破总预算)。
+  const profile = goalProfileFor(targetType)
   const budgetTotal = subjects.reduce((sum, subject) => sum + Math.max(0, subject.budgetMinutes), 0)
   const values = subjects.map(subject => {
+    const factor = phaseFactorFor(profile, subject.name, phase)
     if (budgetTotal > 0) {
-      return { subject: subject.name, weight: Math.max(1, subject.budgetMinutes) }
+      return { subject: subject.name, weight: Math.max(1, subject.budgetMinutes) * factor }
     }
     let weight = subject.weight
-    // 政治在基础期不需要和数学同权:跟课+选择题即可,把整块时间让给硬科目
-    if (playbookForSubject(subject.name).category === 'politics' && phase === 'foundation') weight *= 0.6
+    // 没有 GoalProfile 时才用旧的硬编码政治基础期降权;有 profile 时由曲线表达
+    if (!profile && playbookForSubject(subject.name).category === 'politics' && phase === 'foundation') weight *= 0.6
     if (subject.estimated) weight *= 0.8
-    return { subject: subject.name, weight }
+    return { subject: subject.name, weight: weight * factor }
   })
   const total = values.reduce((sum, item) => sum + item.weight, 0) || 1
   return values.map(item => ({ subject: item.subject, share: item.weight / total }))
@@ -493,7 +498,7 @@ export function buildPlanSpec(input: BuildPlanSpecInput): PlanSpec {
       endDate: iso(stage.endDate),
       sortOrder: stage.sortOrder,
       phase,
-      subjectMix: subjectMixFor(subjects, phase),
+      subjectMix: subjectMixFor(subjects, phase, input.targetType),
       weeks: [],
     }
     specStage.weeks = buildStageWeeks(specStage, subjects, input.brief, stage.weekVariants ?? [], stage.startDate, stage.endDate, input.syllabus ?? null)

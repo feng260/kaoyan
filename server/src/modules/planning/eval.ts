@@ -1,6 +1,7 @@
 import { addDays, dayStart, diffDays } from './schemas'
 import { EMPTY_BRIEF, netAvailableMinutes, type PlanBrief } from './document'
 import { stageArchetypes, topicsForSubject, actionsForSubject, type PlaybookPhase } from './playbooks'
+import { REVIEW_SUBJECT } from './planBudget'
 import type { AiWeekVariant, GeneratedItem, GeneratedPlan, GeneratedStage } from './generator'
 import { buildPlanSpec, compilePlanSpec, verifyPlanSpec, type PlanSpec } from './planSpec'
 import type { SyllabusPlan, SyllabusUnit } from './knowledge/syllabus'
@@ -52,6 +53,10 @@ export type PlanMetrics = {
   stretchSplitUnits: number
   /** 薄弱科目 practice+review 占比 − 非薄弱科目同口径占比；>0 表示倾斜生效 */
   personalityTilt: number
+  /** 基础期与冲刺期的科目分钟分布差异（总变差距离，0–1）；验证阶段配比曲线是否生效 */
+  phaseTilt: number
+  /** 逐科：冲刺期占比 − 基础期占比（0–1）；政治/套卷类应为正，数学等基础科应为负 */
+  phaseTiltBySubject: Record<string, number>
 }
 
 function iso(d: Date): string {
@@ -165,6 +170,40 @@ export function chapterMetricsOf(
   }
 }
 
+/** 阶段倾斜：基础期 vs 冲刺期的科目分钟分布（总变差距离 = 0.5×Σ|Δ占比|） */
+function phaseMixTilt(spec: PlanSpec, plan: GeneratedPlan): { tilt: number; bySubject: Record<string, number> } {
+  const phaseOfStage = new Map(spec.stages.map(stage => [stage.sortOrder, stage.phase]))
+  const minutes: Record<PlaybookPhase, Map<string, number>> = {
+    foundation: new Map(), strengthen: new Map(), sprint: new Map(),
+  }
+  for (const item of plan.items) {
+    if (item.subject === REVIEW_SUBJECT) continue
+    const phase = phaseOfStage.get(item.stageOrder)
+    if (!phase) continue
+    const map = minutes[phase]
+    map.set(item.subject, (map.get(item.subject) ?? 0) + item.minutes)
+  }
+  const sharesOf = (phase: PlaybookPhase) => {
+    const map = minutes[phase]
+    const total = [...map.values()].reduce((sum, value) => sum + value, 0)
+    const shares = new Map<string, number>()
+    for (const [subject, value] of map) shares.set(subject, total > 0 ? value / total : 0)
+    return { total, shares }
+  }
+  const foundation = sharesOf('foundation')
+  const sprint = sharesOf('sprint')
+  const bySubject: Record<string, number> = {}
+  if (foundation.total === 0 || sprint.total === 0) return { tilt: 0, bySubject }
+  const subjects = new Set([...foundation.shares.keys(), ...sprint.shares.keys()])
+  let distance = 0
+  for (const subject of subjects) {
+    const diff = (sprint.shares.get(subject) ?? 0) - (foundation.shares.get(subject) ?? 0)
+    bySubject[subject] = round2(diff)
+    distance += Math.abs(diff)
+  }
+  return { tilt: round2(distance / 2), bySubject }
+}
+
 export function evaluatePlan(spec: PlanSpec, plan: GeneratedPlan): PlanMetrics {
   const verification = verifyPlanSpec(spec, plan)
   const days = new Set(plan.items.map(item => iso(item.planDate)))
@@ -212,6 +251,7 @@ export function evaluatePlan(spec: PlanSpec, plan: GeneratedPlan): PlanMetrics {
   for (const issue of verification.issues) {
     issuesByCode[issue.code] = (issuesByCode[issue.code] ?? 0) + 1
   }
+  const phaseTilt = phaseMixTilt(spec, plan)
 
   return {
     horizonDays: diffDays(new Date(`${spec.examDate}T00:00:00.000Z`), new Date(`${spec.startDate}T00:00:00.000Z`)),
@@ -234,6 +274,8 @@ export function evaluatePlan(spec: PlanSpec, plan: GeneratedPlan): PlanMetrics {
     ...chapterMetricsOf(spec.syllabus, plan.items, spec.subjects.map(subject => ({ name: subject.name, weak: subject.weak }))),
     roundOverflowUnits: spec.syllabus?.overflowUnits ?? 0,
     stretchSplitUnits: spec.syllabus?.stretchSplitUnits ?? 0,
+    phaseTilt: phaseTilt.tilt,
+    phaseTiltBySubject: phaseTilt.bySubject,
   }
 }
 

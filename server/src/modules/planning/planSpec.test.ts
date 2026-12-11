@@ -476,6 +476,21 @@ test('syllabus: 一周没有引用任何单元时报告 CHAPTER_MISSING，修复
   assert.ok(repaired.spec.stages[0].weeks[0].tasks.some(task => task.chapterId === 'math.limit'))
 })
 
+test('阶段配比: 考研政治冲刺占比高于基础期，数学相反，阶段内占比归一', () => {
+  const spec = baseSpec()
+  const share = (stageIndex: number, subject: string) =>
+    spec.stages[stageIndex].subjectMix.find(item => item.subject === subject)!.share
+  const foundation = spec.stages.findIndex(stage => stage.phase === 'foundation')
+  const sprint = spec.stages.findIndex(stage => stage.phase === 'sprint')
+  assert.ok(foundation >= 0 && sprint >= 0)
+  assert.ok(share(sprint, '政治') > share(foundation, '政治'), `${share(sprint, '政治')} vs ${share(foundation, '政治')}`)
+  assert.ok(share(sprint, '数学二') < share(foundation, '数学二'), `${share(sprint, '数学二')} vs ${share(foundation, '数学二')}`)
+  for (const stage of spec.stages) {
+    const total = stage.subjectMix.reduce((sum, item) => sum + item.share, 0)
+    assert.ok(Math.abs(total - 1) < 1e-9, `占比合计 ${total}`)
+  }
+})
+
 test('预算版: 周目标按预算摊回各周，总和等于 targetMinutes', () => {
   const start = new Date(Date.UTC(2026, 0, 1))
   const exam = addDays(start, 30)

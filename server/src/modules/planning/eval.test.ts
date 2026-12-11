@@ -30,6 +30,27 @@ test('titleSpecificity: 数出带可验收口径的标题占比', () => {
   assert.ok(metrics.titleSpecificity >= 0 && metrics.titleSpecificity <= 1)
 })
 
+test('phaseTilt: 基础期数学、冲刺期政治的分布差异可量化', () => {
+  const spec = samplePlanSpec(180)
+  const foundation = spec.stages.find(stage => stage.phase === 'foundation')!
+  const sprint = spec.stages.find(stage => stage.phase === 'sprint')!
+  const item = (stageOrder: number, subject: string, day: string) => ({
+    stageOrder, subject, title: `${subject}任务`, planDate: new Date(`${day}T00:00:00.000Z`),
+    minutes: 100, priority: 0, sortOrder: 0,
+  })
+  const plan = {
+    stages: [],
+    items: [
+      item(foundation.sortOrder, '数学二', foundation.startDate),
+      item(sprint.sortOrder, '政治', sprint.startDate),
+    ],
+  }
+  const metrics = evaluatePlan(spec, plan)
+  assert.equal(metrics.phaseTilt, 1)
+  assert.equal(metrics.phaseTiltBySubject['政治'], 1)
+  assert.equal(metrics.phaseTiltBySubject['数学二'], -1)
+})
+
 import { chapterMetricsOf } from './eval'
 import type { SyllabusPlan } from './knowledge/syllabus'
 
