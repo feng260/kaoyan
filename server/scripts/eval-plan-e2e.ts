@@ -5,12 +5,14 @@
  *
  *   npx tsx scripts/eval-plan-e2e.ts --list
  *   npx tsx scripts/eval-plan-e2e.ts --runs 2 --out ../docs/superpowers/evals/2026-12-10-baseline.json
+ *   npx tsx scripts/eval-plan-e2e.ts --runs 1 --fixtures 考研-180-四科 --dump ../docs/superpowers/evals/dump
  *
  * 与生产同一条链路:buildPlanBudget → generateAiPlan(骨架/细化/修复/评审/文档) → evaluatePlan。
  * 不落库、不走 HTTP、不走 job;生成失败会记录并让脚本以非零码退出。
+ * --dump 额外把每次生成的计划正文(阶段/逐日任务/章节/计划书/校验问题)落盘,指标快照看不出内容。
  */
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { dayStart } from '../src/modules/planning/schemas'
 import { generateAiPlan } from '../src/modules/planning/aiGenerator'
 import { buildPlanBudget } from '../src/modules/planning/planBudget'
@@ -19,7 +21,7 @@ import type { PlanBrief } from '../src/modules/planning/document'
 import { allFixtures } from './eval-profiles'
 import { materializeFixture, type EvalFixture } from './eval-profiles/types'
 
-type Args = { list: boolean; runs: number; fixtures: string[]; out: string | null }
+type Args = { list: boolean; runs: number; fixtures: string[]; out: string | null; dump: string | null }
 
 /** 取 flag 后面的值;缺值或下一个 token 又是 flag 时报一行用法错误,避免静默回退到默认值(付费跑批代价高) */
 function nextValue(argv: string[], index: number, flag: string): string {
@@ -29,7 +31,7 @@ function nextValue(argv: string[], index: number, flag: string): string {
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { list: false, runs: 2, fixtures: [], out: null }
+  const args: Args = { list: false, runs: 2, fixtures: [], out: null, dump: null }
   for (let index = 0; index < argv.length; index++) {
     const flag = argv[index]
     if (flag === '--list') args.list = true
@@ -47,6 +49,9 @@ function parseArgs(argv: string[]): Args {
     } else if (flag === '--out') {
       args.out = nextValue(argv, index, flag)
       index++
+    } else if (flag === '--dump') {
+      args.dump = nextValue(argv, index, flag)
+      index++
     } else throw new Error(`未知参数 ${flag}`)
   }
   return args
@@ -63,7 +68,7 @@ function summarize(values: number[]): { mean: number; min: number; max: number }
   return { mean, min: Math.min(...values), max: Math.max(...values) }
 }
 
-async function runFixture(fixture: EvalFixture, runs: number): Promise<FixtureResult> {
+async function runFixture(fixture: EvalFixture, runs: number, dumpDir: string | null): Promise<FixtureResult> {
   const today = dayStart(new Date())
   const materialized = materializeFixture(fixture, today)
   const brief = materialized.brief as PlanBrief
@@ -85,7 +90,16 @@ async function runFixture(fixture: EvalFixture, runs: number): Promise<FixtureRe
           process.stderr.write(`[${fixture.name} ${attempt}/${runs}] ${progress.percent}% ${progress.message}\n`)
         },
       })
-      results.push({ metrics: evaluatePlan(result.spec, result.plan), wallClockMs: Date.now() - startedAt })
+      const metrics = evaluatePlan(result.spec, result.plan)
+      results.push({ metrics, wallClockMs: Date.now() - startedAt })
+      if (dumpDir) {
+        // 落盘失败只告警:计划已经付费生成,不能因为写文件失败把它记成一次失败尝试
+        try {
+          console.error(`[dump] 已落盘 ${writeDump(dumpDir, fixture.name, attempt, result, metrics)}`)
+        } catch (error) {
+          console.error(`[dump] 落盘失败: ${(error as Error)?.message ?? error}`)
+        }
+      }
     } catch (error) {
       // 单次尝试失败不丢已付费成功的 runs;错误记录到 fixture 结果里,由上层决定退出码
       failedAttempts.push({ attempt, error: (error as Error)?.message ?? String(error) })
@@ -139,6 +153,49 @@ function writeSnapshot(outPath: string, snapshot: object): string {
   return path
 }
 
+/** 一次生成的计划正文落盘:阶段、逐日任务(含章节)、校验问题与计划书,供人工看质量 */
+function writeDump(
+  dumpDir: string,
+  fixtureName: string,
+  attempt: number,
+  result: Awaited<ReturnType<typeof generateAiPlan>>,
+  metrics: PlanMetrics,
+): string {
+  const dir = resolve(process.cwd(), dumpDir, fixtureName.replace(/[\\/:*?"<>|]/g, '_'))
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, `run-${attempt}.json`)
+  const body = {
+    fixture: fixtureName,
+    attempt,
+    metrics,
+    verification: { ok: result.verification.ok, issues: result.verification.issues },
+    stages: result.plan.stages.map(stage => ({
+      name: stage.name,
+      startDate: stage.startDate.toISOString().slice(0, 10),
+      endDate: stage.endDate.toISOString().slice(0, 10),
+      sortOrder: stage.sortOrder,
+      strategy: stage.strategy ?? null,
+      milestones: stage.milestones ?? [],
+    })),
+    items: result.plan.items.map(item => ({
+      date: item.planDate.toISOString().slice(0, 10),
+      stageOrder: item.stageOrder,
+      subject: item.subject,
+      title: item.title,
+      minutes: item.minutes,
+      slot: item.slot ?? null,
+      startTime: item.startTime ?? null,
+      chapterId: item.chapterId ?? null,
+      chapterTitle: item.chapterTitle ?? null,
+      chapterKind: item.chapterKind ?? null,
+      mastered: item.mastered ?? false,
+    })),
+    document: result.document,
+  }
+  writeFileSync(path, JSON.stringify(body, null, 2))
+  return path
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   const selected = args.fixtures.length
@@ -159,7 +216,7 @@ async function main() {
   const failures: string[] = []
   for (const fixture of selected) {
     try {
-      const result = await runFixture(fixture, args.runs)
+      const result = await runFixture(fixture, args.runs, args.dump)
       if (result.runs.length) fixtures.push(result)
       else failures.push(`${fixture.name}: 全部 ${args.runs} 次尝试失败 — ${result.failedAttempts.map(item => `#${item.attempt} ${item.error}`).join('; ')}`)
     } catch (error) {
