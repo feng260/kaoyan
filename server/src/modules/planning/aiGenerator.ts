@@ -692,6 +692,17 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
     ;({ spec, plan, verification } = rebuild())
   }
 
+  // 最后一轮「按评审重写」之后的 rebuild 不会再经过上面的 repair：
+  // 交付前补跑一次确定性修复，欠量、章节漏排、THIN_DAY 这类代码能修的问题
+  // 不能跟着半成品进落库闸（service 会以欠排/超排拒收，用户白等三次生成）。
+  const finalRepair = repairPlanSpec(spec, verification)
+  if (finalRepair.actions.length > 0) {
+    spec = finalRepair.spec
+    plan = compilePlanSpec(spec)
+    verification = verifyPlanSpec(spec, plan)
+    console.log(`[planning] 交付前定向修复:${finalRepair.actions.slice(0, 6).join('；')}`)
+  }
+
   const scheduledItems: GeneratedItem[] = plan.items
   if (scheduledItems.length === 0) {
     throw new AiUnavailable('模型给出的模板无法展开出任何计划项')

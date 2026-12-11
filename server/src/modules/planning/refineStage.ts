@@ -56,11 +56,16 @@ export type StageRefineInput = {
 }
 
 /**
- * 细化输出的 max_tokens:一个阶段 4-8 个周变体 × 每周 ~20 条任务 JSON,
- * 8000 给足余量;厂商上限更低时由 LLM 客户端的预算阶梯自动落档。
+ * 细化输出的 max_tokens:块模式一次最多 8 周 × 每周 20 条上下的任务 JSON,
+ * 8-9 周的块实测会被截断(2026-12-11 知识库评测:两次截断都发生在这一档)。
+ * 与骨架轮同口径给到 32K:思考型模型(deepseek-flash 实测带 reasoning_content)
+ * 会先吃掉一大截预算,基础预算偏小等于白付一次截断调用。
+ * 厂商上限更低时由 LLM 客户端的预算阶梯自动落档。
  */
-const REFINE_MAX_TOKENS = 8000
-const REFINE_TIMEOUT_MS = 120_000
+const REFINE_MAX_TOKENS = 32000
+// 带思考的新一代模型（deepseek-v4.1-flash 等）单块 8 周 + 32K 预算常超过 2 分钟：
+// 2026-12-11 复测 4 个块在 120s 被掐断并回退兜底合成，标题具体度与章节覆盖直接受损。
+const REFINE_TIMEOUT_MS = 300_000
 
 const MAX_VARIANTS = 8
 const MIN_TASK_MINUTES = 15
@@ -190,6 +195,48 @@ export function buildUserPrompt(input: StageRefineInput): string {
   return lines.join('\n')
 }
 
+/**
+ * 块模式兜底:模型漏写 chapter(或写了本周清单外的 id)时,按确定性规则把任务认领到本章节清单。
+ * 顺序:标题点名的章节 → 本周尚未被覆盖的章节 → 引用次数最少的章节。
+ * 这样「任务有没有章节归属」不再取决于模型是否听话,章节漂移只可能来自没有清单的周。
+ */
+function assignWeekChapters(
+  tasks: AiWeekTask[],
+  perSubject: Map<string, Map<string, WeekChapterInfo>> | undefined,
+): void {
+  if (!perSubject || perSubject.size === 0) return
+  for (const [subject, chapterMap] of perSubject) {
+    if (chapterMap.size === 0) continue
+    const subjectTasks = tasks.filter(task => task.subject === subject)
+    if (subjectTasks.length === 0) continue
+    const counts = new Map<string, number>()
+    for (const task of subjectTasks) {
+      if (task.chapterId && chapterMap.has(task.chapterId)) {
+        counts.set(task.chapterId, (counts.get(task.chapterId) ?? 0) + 1)
+      }
+    }
+    const uncovered = [...chapterMap.keys()].filter(id => !counts.has(id))
+    for (const task of subjectTasks) {
+      if (task.chapterId && chapterMap.has(task.chapterId)) continue
+      const titleMatched = uncovered.find(id => task.title.includes(chapterMap.get(id)!.title))
+      let pick = titleMatched
+      if (pick) uncovered.splice(uncovered.indexOf(pick), 1)
+      else pick = uncovered.shift()
+      if (!pick) {
+        pick = [...chapterMap.entries()].find(([, info]) => task.title.includes(info.title))?.[0]
+          ?? [...chapterMap.keys()].reduce((best, id) => (counts.get(id) ?? 0) < (counts.get(best) ?? 0) ? id : best)
+      }
+      const info = chapterMap.get(pick)
+      if (!info) continue
+      task.chapterId = pick
+      task.chapterTitle = info.title
+      task.chapterKind = info.kind
+      task.mastered = info.mastered
+      counts.set(pick, (counts.get(pick) ?? 0) + 1)
+    }
+  }
+}
+
 /** 模型输出 → 可信的周变体:非法星期/未确认科目/空标题逐条丢弃,minutes 收进 [15,120],标题截 64 */
 export function normalizeWeekVariants(
   raw: unknown,
@@ -230,6 +277,8 @@ export function normalizeWeekVariants(
       }
       tasks.push({ weekday, subject, title: title.slice(0, MAX_TITLE_LENGTH), minutes, ...chapterFields })
     }
+    // 有章节清单的周:漏标的任务在这里补上章节,不让漂移漏进编译产物
+    assignWeekChapters(tasks, chapterSets?.[weekIndex])
     if (tasks.length > 0 || chapterSets) variants.push(tasks)
   }
   return variants

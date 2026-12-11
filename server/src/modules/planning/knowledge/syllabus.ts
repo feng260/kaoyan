@@ -1,7 +1,7 @@
 import type { PlanBrief } from '../document'
 import type { ChapterKind, SubjectPack } from './types'
 import { subjectPackFor } from './index'
-import { MIN_UNIT_MINUTES, planRoundUnits, type RoundUnit } from './rounds'
+import { MIN_UNIT_MINUTES, planRoundUnits, type RoundPhaseMinutes, type RoundUnit } from './rounds'
 
 /**
  * Syllabus Planner：把「章节 × 轮次」铺进真实周，只做内容时间表，不做措辞。
@@ -64,6 +64,23 @@ const PHASE_OF_KIND: Record<ChapterKind, SyllabusWeek['phase']> = {
   learn: 'foundation',
   practice: 'strengthen',
   review: 'sprint',
+}
+const KIND_OF_PHASE: Record<SyllabusWeek['phase'], ChapterKind> = {
+  foundation: 'learn',
+  strengthen: 'practice',
+  sprint: 'review',
+}
+
+/** 某科在各阶段类能装下的分钟数：与 cutUnitsIntoWeeks 的每周预算同口径（周目标 × 占比，5 分钟已取整） */
+function phaseMinutesFor(weeks: SyllabusWeek[], subject: string): RoundPhaseMinutes {
+  const caps: RoundPhaseMinutes = { learn: 0, practice: 0, review: 0 }
+  for (const week of weeks) {
+    const share = week.shares.find(item => item.subject === subject)?.share ?? 0
+    const amount = Math.max(0, Math.round(week.targetMinutes * share))
+    const kind = KIND_OF_PHASE[week.phase]
+    caps[kind] = (caps[kind] ?? 0) + amount
+  }
+  return caps
 }
 
 function fallbackStart(kind: ChapterKind, phases: Record<SyllabusWeek['phase'], number[]>, weekCount: number): number {
@@ -161,6 +178,7 @@ export function buildSyllabusPlan(input: SyllabusInput): SyllabusPlan {
       input.foundation,
       input.weakSubjects.includes(subject.name),
       subject.masteredChapters ?? [],
+      phaseMinutesFor(weeks, subject.name),
     )
     stretchSplitUnits += planned.metrics.stretchSplitUnits
     mergedUnits += planned.metrics.mergedUnits

@@ -37,8 +37,10 @@ export type CriticInput = {
   confirmedSubjects: string[]
 }
 
-const CRITIC_MAX_TOKENS = 2048
-const CRITIC_TIMEOUT_MS = 90_000
+// 2048 在带 reasoning_content 的网关上会被思考吃掉,评审输出被迫截断重试;
+// 4096 仍不够新一代模型的思考量(实测 reasoning_content 1 万字),给到 16384 留足余量。
+const CRITIC_MAX_TOKENS = 16384
+const CRITIC_TIMEOUT_MS = 180_000
 
 const SYSTEM_PROMPT = `你是一位极其挑剔的备考计划评审员,负责在计划交付给考生之前做最后一道代码评审式复核。
 你只根据给定的事实评分,不猜测、不补充考生未确认的信息。
@@ -53,6 +55,10 @@ const SYSTEM_PROMPT = `你是一位极其挑剔的备考计划评审员,负责�
 7. 事实边界:是否出现考生未确认的科目、教材、章节或分数承诺。
 
 硬性:凡是校验器标为「[必须修]」的问题,approved 必须为 false。
+另有三条证据规则:
+1. 计划按考生确认的剩余任务总量排课(见逐科事实与逐阶段的「实际/目标分钟」),不要求填满真实空闲;判断某科「不足/缺席」只能对照该阶段的目标分钟与实际分钟,不能拿真实空闲当目标。
+2. 每条 issue 都必须能用上面给出的数字或样本证实;与数字矛盾、或只是措辞/风格偏好的,不要写。
+3. 确定性校验未发现问题、且逐阶段实际分钟基本达成目标时,approved 应为 true;若仍判 false,必须在 issues 里写出具体的「阶段/科目/实际 vs 目标」证据。approved 为 true 时最多留 3 条不影响交付的建议。
 
 只输出 JSON,不要解释、不要 Markdown:
 {
@@ -78,19 +84,32 @@ function stageStats(input: CriticInput): string[] {
   }
   for (const [index, stage] of input.spec.stages.entries()) {
     const days = diffDays(new Date(`${stage.endDate}T00:00:00.000Z`), new Date(`${stage.startDate}T00:00:00.000Z`)) + 1
+    const stageTarget = stage.weeks.reduce((sum, week) => sum + week.targetMinutes, 0)
     const actual = input.spec.subjects
-      .map(subject => `${subject.name} ${byStageSubject.get(`${stage.sortOrder}|${subject.name}`) ?? 0}m`)
+      .map(subject => {
+        const minutes = byStageSubject.get(`${stage.sortOrder}|${subject.name}`) ?? 0
+        const share = stage.subjectMix.find(item => item.subject === subject.name)?.share ?? 0
+        return `${subject.name} ${minutes}/${Math.round(stageTarget * share)}m`
+      })
       .join('、')
     lines.push(`第 ${index + 1} 阶段「${stage.name}」${stage.startDate}~${stage.endDate}(${days} 天,${stage.weeks.length} 周,${stage.phase})`)
     lines.push(`  主线:${stage.strategy}`)
     if (stage.milestones.length) lines.push(`  里程碑:${stage.milestones.join('；')}`)
-    lines.push(`  实际各科分钟:${actual}`)
+    lines.push(`  实际/目标分钟:${actual}(阶段预算目标 ${stageTarget} 分钟;按确认剩余量排课,不要求填满真实空闲)`)
     const mix = stage.subjectMix.map(item => `${item.subject} ${Math.round(item.share * 100)}%`).join('、')
     lines.push(`  目标占比:${mix}`)
     const samples = [stage.weeks[0], stage.weeks[Math.floor(stage.weeks.length / 2)], stage.weeks[stage.weeks.length - 1]]
       .filter((week, position, list) => week && list.findIndex(item => item?.index === week.index) === position)
     for (const week of samples) {
-      const tasks = week.tasks.slice(0, 6).map(task => `周${task.weekday} ${task.subject}·${task.title}(${task.minutes}m)`).join(' / ')
+      // 每个采样周按科目各取最多 2 条:只取前 6 条会让评审看不到部分科目,误判「缺席」
+      const perSubject = new Map<string, string[]>()
+      for (const task of week.tasks) {
+        const list = perSubject.get(task.subject) ?? []
+        if (list.length >= 2) continue
+        list.push(`周${task.weekday} ${task.title}(${task.minutes}m)`)
+        perSubject.set(task.subject, list)
+      }
+      const tasks = [...perSubject.entries()].map(([subject, list]) => `${subject}: ${list.join(' / ')}`).join('；')
       lines.push(`  第 ${week.index + 1} 周样本:${tasks || '(空)'}`)
     }
   }
@@ -140,7 +159,9 @@ function normalizeVerdict(raw: any): CriticVerdict | null {
   }
   return {
     score,
-    approved: raw.approved === true && issues.length === 0,
+    // 交付判定以模型给出的 approved 为准:issues 只用于「不通过时」定位返修阶段,
+    // 把「approved=true 但列了建议」一律判不通过会让计划永远在评审里打转
+    approved: raw.approved === true,
     summary: String(raw.summary ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
     issues,
   }

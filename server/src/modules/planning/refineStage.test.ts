@@ -88,7 +88,7 @@ test('block 模式 prompt: 逐周清单、chapter 约束、不再注入 playbook
   assert.ok(prompt.includes('2026-01-05 ~ 2026-01-18'))
 })
 
-test('block 模式解析 chapter: 本周有效 → 解析；跨周/未知 → rawChapter；没写就留空', () => {
+test('block 模式解析 chapter: 本周有效 → 解析；跨周/未知/漏写 → 认领本周章节', () => {
   const sets = [
     new Map([['数学', new Map([['math.limit', { title: '极限与连续', kind: 'learn' as const, mastered: false }]])]]),
     new Map([['数学', new Map([['math.diff', { title: '一元函数微分学', kind: 'learn' as const, mastered: false }]])]]),
@@ -107,10 +107,33 @@ test('block 模式解析 chapter: 本周有效 → 解析；跨周/未知 → ra
   assert.equal(variants[0][0].chapterTitle, '极限与连续')
   assert.equal(variants[0][0].chapterKind, 'learn')
   assert.equal(variants[1][0].chapterId, 'math.diff')
-  assert.equal(variants[1][1].chapterId, undefined)
+  // 跨周章节被认领回本周章节，rawChapter 保留下来供漂移审计
+  assert.equal(variants[1][1].chapterId, 'math.diff')
   assert.equal(variants[1][1].rawChapter, 'math.limit')
-  assert.equal(variants[1][2].chapterId, undefined)
+  // 漏写章节的任务也要有归属，不能以「无章节」进入编译产物
+  assert.equal(variants[1][2].chapterId, 'math.diff')
   assert.equal(variants[1][2].rawChapter, undefined)
+})
+
+test('block 模式章节认领: 标题点名的章节优先，其余任务按顺序覆盖未引用章节', () => {
+  const sets = [
+    new Map([['数学', new Map([
+      ['math.limit', { title: '极限与连续', kind: 'learn' as const, mastered: false }],
+      ['math.diff', { title: '一元函数微分学', kind: 'learn' as const, mastered: false }],
+      ['math.integral', { title: '一元函数积分学', kind: 'learn' as const, mastered: false }],
+    ])]]),
+  ]
+  const variants = normalizeWeekVariants({
+    weeks: [[
+      { weekday: 1, subject: '数学', title: '极限与连续:教材精读', minutes: 45 },
+      { weekday: 2, subject: '数学', title: '一元函数积分学:例题 6 道', minutes: 45 },
+      { weekday: 3, subject: '数学', title: '本周错题订正', minutes: 45 },
+    ]],
+  }, ['数学'], sets)
+  assert.equal(variants[0][0].chapterId, 'math.limit')
+  assert.equal(variants[0][1].chapterId, 'math.integral')
+  // 剩下未覆盖的一元函数微分学认领给没点名的任务
+  assert.equal(variants[0][2].chapterId, 'math.diff')
 })
 
 test('block 模式：中间周清洗为空时仍占位，变体与周保持 1:1', () => {

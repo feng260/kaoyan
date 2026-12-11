@@ -87,3 +87,28 @@ test('buildSyllabusPlan: 无内容包的科目 units 为 null', () => {
   const plan = run(6000, {}, { pack: null })
   assert.equal(plan.subjects[0].units, null)
 })
+
+test('buildSyllabusPlan: 强化期超短时 practice 按容量收缩，不再溢出到冲刺期', () => {
+  const brief = normalizeBrief({
+    examSubjects: [{ name: '数学', remainingMinutes: 6000 }],
+    availability: [],
+    availabilityConfirmed: true,
+  })
+  const weeks: SyllabusWeek[] = [
+    { stageOrder: 0, weekIndex: 0, phase: 'foundation', startDate: '2026-01-05', endDate: '2026-01-11', targetMinutes: 3000, shares: [{ subject: '数学', share: 0.5 }] },
+    { stageOrder: 0, weekIndex: 1, phase: 'foundation', startDate: '2026-01-12', endDate: '2026-01-18', targetMinutes: 3000, shares: [{ subject: '数学', share: 0.5 }] },
+    { stageOrder: 0, weekIndex: 2, phase: 'foundation', startDate: '2026-01-19', endDate: '2026-01-25', targetMinutes: 3000, shares: [{ subject: '数学', share: 0.5 }] },
+    // 只有一周强化期:内容权重下的 practice 分钟远大于这一周的容量
+    { stageOrder: 1, weekIndex: 0, phase: 'strengthen', startDate: '2026-01-26', endDate: '2026-02-01', targetMinutes: 3000, shares: [{ subject: '数学', share: 0.5 }] },
+    { stageOrder: 2, weekIndex: 0, phase: 'sprint', startDate: '2026-02-02', endDate: '2026-02-08', targetMinutes: 3000, shares: [{ subject: '数学', share: 0.5 }] },
+    { stageOrder: 2, weekIndex: 1, phase: 'sprint', startDate: '2026-02-09', endDate: '2026-02-15', targetMinutes: 3000, shares: [{ subject: '数学', share: 0.5 }] },
+  ]
+  const plan = buildSyllabusPlan({
+    targetType: '考研', brief, weeks, foundation: '一般', weakSubjects: [], resolvePack: () => pack,
+  })
+  const units = plan.subjects[0].units!
+  assert.equal(sum(units.map(unit => unit.minutes)), 6000)
+  assert.equal(plan.overflowUnits, 0)
+  assert.ok(units.filter(unit => unit.kind === 'practice').every(unit => unit.weekStart === '2026-01-26'))
+  assert.ok(units.filter(unit => unit.kind === 'review').every(unit => unit.weekStart >= '2026-02-02'))
+})

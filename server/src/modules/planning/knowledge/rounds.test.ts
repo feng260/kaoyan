@@ -70,3 +70,29 @@ test('planRoundUnits: 拉伸比 < 0.5 时相邻同轮章节合并成一个多章
   assert.ok(metrics.mergedUnits >= 1)
   assert.equal(sum(units.map(unit => unit.minutes)), 600)
 })
+
+test('planRoundUnits: 合并上限 3 章,不再拼出跨越整轮的巨型单元', () => {
+  const wide: SubjectPack = {
+    name: '宽单元',
+    aliases: [],
+    chapters: Array.from({ length: 6 }, (_, index) => ({
+      id: `w.${index}.learn`, chapter: `w.${index}`, title: `章节${index}`, estHours: 10, kind: 'learn' as const,
+    })),
+    resources: [],
+  }
+  const { units } = planRoundUnits(wide, 600, '一般', false, [])
+  assert.ok(units.length >= 2, `只产出 ${units.length} 个单元`)
+  for (const unit of units) {
+    assert.ok(unit.chapterIds.length <= 3, `单元挂了 ${unit.chapterIds.length} 章`)
+    assert.ok(unit.chapterIds.length >= 1)
+  }
+  assert.equal(sum(units.map(unit => unit.minutes)), 600)
+})
+
+test('planRoundUnits: 有阶段容量时按容量分配,practice 不再挤占冲刺期', () => {
+  const { units } = planRoundUnits(pack, 6000, '一般', false, [], { learn: 4500, practice: 1500, review: 3000 })
+  assert.equal(sum(units.map(unit => unit.minutes)), 6000)
+  assert.ok(kindMinutes(units, 'practice') <= 1500, `practice=${kindMinutes(units, 'practice')}`)
+  assert.ok(kindMinutes(units, 'learn') > 2572, `learn=${kindMinutes(units, 'learn')}`)
+  assert.ok(kindMinutes(units, 'review') >= 857)
+})

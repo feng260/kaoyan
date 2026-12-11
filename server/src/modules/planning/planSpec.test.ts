@@ -475,3 +475,60 @@ test('syllabus: 一周没有引用任何单元时报告 CHAPTER_MISSING，修复
   assert.ok(repaired.actions.some(action => action.includes('极限与连续')))
   assert.ok(repaired.spec.stages[0].weeks[0].tasks.some(task => task.chapterId === 'math.limit'))
 })
+
+test('预算版: 周目标按预算摊回各周，总和等于 targetMinutes', () => {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 30)
+  const brief = budgetBrief(start, [400, 300, 200, 300])
+  const budget = buildPlanBudget(brief, start, exam)
+  const spec = buildPlanSpec({
+    title: '预算口径',
+    targetType: '考研',
+    startDate: start,
+    examDate: exam,
+    brief,
+    weakSubjects: ['数学二'],
+    stages: stagesFor(start, exam, phase => [sampleVariant(phase)]),
+    budget,
+  })
+  const targets = spec.stages.flatMap(stage => stage.weeks.map(week => week.targetMinutes))
+  assert.equal(targets.reduce((sum, value) => sum + value, 0), budget.targetMinutes)
+  assert.ok(targets.every(value => value >= 0))
+})
+
+test('syllabus: 多章节组合单元的补排任务用短标签，不拼接整串章节名', () => {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 120)
+  const brief = sampleBrief(start)
+  const draft = buildPlanSpec({ title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [], stages: stagesFor(start, exam, () => []) })
+  const week = draft.stages[0].weeks[0]
+  const syllabus: SyllabusPlan = {
+    subjects: [{
+      subject: '政治',
+      units: [{
+        chapterIds: ['politics.mayuan1', 'politics.mao1', 'politics.history'],
+        chapterTitles: ['马原:唯物论与辩证法', '毛中特:新民主主义革命', '史纲:近代史主线'],
+        title: '马原:唯物论与辩证法 + 毛中特:新民主主义革命 + 史纲:近代史主线',
+        kind: 'practice', estHours: 28, mastered: false,
+        weekStart: week.startDate, weekEnd: week.endDate, minutes: 300,
+      }],
+    }],
+    overflowUnits: 0, stretchSplitUnits: 0, mergedUnits: 0,
+  }
+  const spec = buildPlanSpec({
+    title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [],
+    stages: stagesFor(start, exam, () => []), syllabus,
+  })
+  // 模拟细化轮没排这个组合单元
+  for (const task of spec.stages[0].weeks[0].tasks) {
+    if (task.subject === '政治') delete task.chapterId
+  }
+  const verification = verifyPlanSpec(spec, compilePlanSpec(spec))
+  assert.ok(verification.issues.some(issue => issue.code === 'CHAPTER_MISSING' && issue.subject === '政治'))
+  const repaired = repairPlanSpec(spec, verification)
+  const added = repaired.spec.stages[0].weeks[0].tasks.find(task =>
+    task.subject === '政治' && task.chapterId === 'politics.mayuan1')
+  assert.ok(added, '没有补出组合单元任务')
+  assert.ok(!added.title.includes(' + '), added.title)
+  assert.ok(added.title.includes('等3章'), added.title)
+})

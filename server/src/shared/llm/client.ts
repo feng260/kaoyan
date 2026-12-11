@@ -168,12 +168,15 @@ export async function chatComplete(options: ChatOptions): Promise<string> {
 
       // 200 空响应:先怀疑 json_object 空壳(去掉约束),再怀疑思考型模型吃满预算(翻倍)。
       // 每次空响应都是一次完整计费调用,所以两档补救各只走一次,走完就带诊断报错。
+      // 两档补救都要打日志:静默翻倍会让人误以为「首次截断就直接从 8000 跳到 32000」。
       const describe = `finish_reason=${finishReason}` +
         (reasoning.trim() ? `;reasoning_content ${reasoning.length} 字` : '')
       if (attempt < 4 && useJson) {
+        console.warn(`[llm] ${options.feature} 返回空内容(${describe}),去掉 JSON 约束重试`)
         useJson = false
       } else if (attempt < 4 && reasoning.trim() && finishReason === 'length' && budget < HARD_CEILING) {
         budget = Math.min(HARD_CEILING, budget * 2)
+        console.warn(`[llm] ${options.feature} 思考耗尽输出预算(${describe}),预算提到 ${budget} 重试`)
       } else {
         const hint = reasoning.trim()
           ? `思考型模型(reasoning_content ${reasoning.length} 字)耗尽了输出预算,建议更换非推理模型或继续加大 max_tokens`

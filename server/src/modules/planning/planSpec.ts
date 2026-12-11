@@ -158,6 +158,12 @@ function clipTitle(value: string): string {
   return text.length > MAX_TITLE ? text.slice(0, MAX_TITLE) : text
 }
 
+/** 多章节组合单元的短标签：任务标题与修复日志不再拼接整串章节名 */
+function unitLabel(unit: SyllabusUnit): string {
+  if (unit.chapterIds.length <= 1) return unit.title
+  return `${unit.chapterTitles[0]}等${unit.chapterIds.length}章`
+}
+
 function isoWeekday(d: Date): number {
   const js = d.getUTCDay()
   return js === 0 ? 7 : js
@@ -328,8 +334,8 @@ function synthesizeWeek(
         const head = queue[0]
         const topics = actionsForSubject(subject, stage.phase)
         title = topics.length
-          ? topics[(week.index + i) % topics.length].replace('{topic}', head.unit.title)
-          : head.unit.title
+          ? topics[(week.index + i) % topics.length].replace('{topic}', unitLabel(head.unit))
+          : unitLabel(head.unit)
         chapter.chapterId = head.unit.chapterIds[0]
         chapter.chapterTitle = head.unit.chapterTitles[0]
         chapter.chapterKind = head.unit.kind
@@ -456,11 +462,22 @@ function applyBudgetCaps(stages: SpecStage[], subjects: SpecSubject[], budget: P
     }
   }
 
-  for (const stage of stages) {
-    for (const week of stage.weeks) {
-      const actual = week.tasks.reduce((sum, task) => sum + task.minutes, 0)
-      week.targetMinutes = Math.min(originalTargets.get(week) ?? 0, actual)
-    }
+  // 周目标必须按「预算」摊回各周，而不是退化成当周实际分钟数：
+  // 细化轮与 syllabus 都把 targetMinutes 当「这周能排多少」的容量口径，
+  // 写成实际分钟会让 syllabus 二次缩水（2026-12-11 评测：22,500 目标只落 18,850，
+  // 单元跨阶段溢出 17 个、冲刺组合单元塞不进）。按容量权重摊预算，总和钉死在 targetMinutes。
+  const budgetWeeks = stages.flatMap(stage => stage.weeks)
+  const totalOriginal = budgetWeeks.reduce((sum, week) => sum + (originalTargets.get(week) ?? 0), 0)
+  if (budgetWeeks.length > 0 && totalOriginal > 0) {
+    let assigned = 0
+    budgetWeeks.forEach((week, index) => {
+      const original = originalTargets.get(week) ?? 0
+      const target = index === budgetWeeks.length - 1
+        ? Math.max(0, budget.targetMinutes - assigned)
+        : Math.floor((budget.targetMinutes * original) / totalOriginal)
+      week.targetMinutes = target
+      assigned += target
+    })
   }
 }
 
@@ -863,11 +880,44 @@ function plannerTask(subject: string, phase: SpecPhase, seed: number, weekday: n
   return { weekday, subject, title, minutes }
 }
 
+/** 当天真正能排的上限：有预算时取 min(净空闲, 日预算上限)，与编译器的口径一致 */
+function schedulableMinutes(spec: PlanSpec, day: string, date: Date): number {
+  const capacity = netAvailableMinutes(spec.brief, date)
+  const dayCap = spec.dayCaps[day]
+  return dayCap === undefined ? capacity : Math.min(capacity, dayCap)
+}
+
+/** 确定性补排的全局闸：再多加 extra 分钟会不会冲过总预算的 105%（与校验器同口径） */
+function overTotalCap(spec: PlanSpec, extra: number): boolean {
+  if (!spec.budget) return false
+  const total = spec.stages.flatMap(stage => stage.weeks)
+    .reduce((sum, week) => sum + week.tasks
+      .filter(task => task.subject !== REVIEW_SUBJECT)
+      .reduce((weekSum, task) => weekSum + task.minutes, 0), 0)
+  return total + extra > Math.floor(spec.budget.targetMinutes * 1.05)
+}
+
+/** 本周该科可挂的章节单元（用于给确定性补排的任务补章节标签，避免它们变成章节漂移） */
+function chapterFieldsForWeek(spec: PlanSpec, subject: string, week: SpecWeek, seed: number, title: string): Partial<SpecTask> {
+  if (!spec.syllabus) return {}
+  const units = (spec.syllabus.subjects.find(entry => entry.subject === subject)?.units ?? [])
+    .filter(unit => unit.weekStart === week.startDate)
+  if (units.length === 0) return {}
+  const matched = units.find(unit =>
+    unit.title.includes(title) || title.includes(unit.title)
+    || unit.chapterTitles.some(chapterTitle => title.includes(chapterTitle)))
+  const unit = matched ?? units[seed % units.length]
+  return {
+    chapterId: unit.chapterIds[0], chapterTitle: unit.chapterTitles[0],
+    chapterKind: unit.kind, mastered: unit.mastered,
+  }
+}
+
 /** 本周容量最大的星期:补任务时优先塞进真正有空的那天 */
 function bestWeekdays(spec: PlanSpec, week: SpecWeek): number[] {
   const days: Array<{ weekday: number; capacity: number }> = []
   for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
-    days.push({ weekday: isoWeekday(fromIso(day)), capacity: netAvailableMinutes(spec.brief, fromIso(day)) })
+    days.push({ weekday: isoWeekday(fromIso(day)), capacity: schedulableMinutes(spec, day, fromIso(day)) })
   }
   return days.sort((a, b) => b.capacity - a.capacity).map(item => item.weekday)
 }
@@ -881,7 +931,7 @@ function appendTask(spec: PlanSpec, stageIndex: number, weekIndex: number, subje
   if (!targetWeekday) return false
   const capacities = new Map<number, number>()
   for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
-    capacities.set(isoWeekday(fromIso(day)), netAvailableMinutes(spec.brief, fromIso(day)))
+    capacities.set(isoWeekday(fromIso(day)), schedulableMinutes(spec, day, fromIso(day)))
   }
   const existing = week.tasks
     .filter(task => task.weekday === targetWeekday && task.subject === subject)
@@ -900,6 +950,8 @@ function appendTask(spec: PlanSpec, stageIndex: number, weekIndex: number, subje
   }
   const task = plannerTask(subject, stage.phase, seed, targetWeekday, minutes)
   if (!task || week.tasks.some(item => item.weekday === task.weekday && item.subject === task.subject && item.title === task.title)) return false
+  if (overTotalCap(spec, task.minutes)) return false
+  Object.assign(task, chapterFieldsForWeek(spec, subject, week, seed, task.title))
   week.tasks.push(task)
   return true
 }
@@ -912,19 +964,30 @@ function appendChapterTask(spec: PlanSpec, stageIndex: number, weekIndex: number
   const days = bestWeekdays(spec, week)
   const capacities = new Map<number, number>()
   for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
-    capacities.set(isoWeekday(fromIso(day)), netAvailableMinutes(spec.brief, fromIso(day)))
+    capacities.set(isoWeekday(fromIso(day)), schedulableMinutes(spec, day, fromIso(day)))
+  }
+  // 章节补排同样受逐科预算上限约束：模型整轮漏写章节时不能靠补排把科目排超
+  const subjectSpec = spec.subjects.find(item => item.name === subject)
+  let remainingBudget = Number.POSITIVE_INFINITY
+  if (spec.budget && subjectSpec) {
+    const scheduled = spec.stages
+      .flatMap(item => item.weeks)
+      .reduce((sum, item) => sum + subjectTaskMinutes(item, subject), 0)
+    remainingBudget = subjectSpec.upperMinutes - scheduled
+    if (remainingBudget < MIN_TASK_MINUTES) return false
   }
   for (const weekday of days) {
     const existing = week.tasks.filter(task => task.weekday === weekday).reduce((sum, task) => sum + task.minutes, 0)
     const room = (capacities.get(weekday) ?? 0) - existing
     if (room < MIN_TASK_MINUTES) continue
-    const minutes = Math.min(45, Math.floor(room / 5) * 5)
+    const minutes = Math.min(45, Math.floor(room / 5) * 5, Math.floor(remainingBudget / 5) * 5)
     if (minutes < MIN_TASK_MINUTES) continue
     const actions = actionsForSubject(subject, stage.phase)
     const title = clipTitle(actions.length
-      ? actions[week.tasks.length % actions.length].replace('{topic}', unit.title)
-      : `${unit.title}:复习与自测`)
+      ? actions[week.tasks.length % actions.length].replace('{topic}', unitLabel(unit))
+      : `${unitLabel(unit)}:复习与自测`)
     if (week.tasks.some(task => task.weekday === weekday && task.subject === subject && task.title === title)) continue
+    if (overTotalCap(spec, minutes)) return false
     week.tasks.push({
       weekday, subject, title, minutes,
       chapterId: unit.chapterIds[0], chapterTitle: unit.chapterTitles[0],
@@ -1030,6 +1093,8 @@ function fillBudgetDeficits(spec: PlanSpec, actions: string[]): void {
           }
         }
         if (!task) continue
+        // 补量任务也挂上本周该科的章节，避免确定性补排把「章节漂移」指标拉高
+        Object.assign(task, chapterFieldsForWeek(spec, subject.name, week, seedBase, task.title))
         week.tasks.push(task)
         usage.minutes += task.minutes
         usage.count += 1
@@ -1126,7 +1191,7 @@ export function repairPlanSpec(spec: PlanSpec, verification: SpecVerification): 
           for (const unit of units) {
             if (unit.chapterIds.some(chapterId => covered.has(chapterId))) continue
             if (!appendChapterTask(next, stageIndex, week.index, entry.subject, unit)) continue
-            addAction(`在 ${stage.name} 第 ${week.index + 1} 周补「${unit.title}」`)
+            addAction(`在 ${stage.name} 第 ${week.index + 1} 周补「${unitLabel(unit)}」`)
             unit.chapterIds.forEach(chapterId => covered.add(chapterId))
           }
         }

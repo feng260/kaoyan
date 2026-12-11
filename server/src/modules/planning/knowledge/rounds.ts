@@ -21,6 +21,58 @@ export type RoundUnit = {
 
 export type RoundMetrics = { stretchSplitUnits: number; mergedUnits: number }
 
+/** 各轮所在阶段能装下的分钟数（由 syllabus 按周目标 × 科目占比汇总）；缺省/0 表示不做容量约束 */
+export type RoundPhaseMinutes = Partial<Record<ChapterKind, number>>
+
+/**
+ * 按「阶段容量」分配三轮分钟：先把内容权重当初始配额，超出某轮阶段容量的部分
+ * 转给还有余量的轮。总分钟守恒；所有轮都到顶仍有剩余时压给权重最大的轮，
+ * 由周切分按「向后溢出」处理并计数。
+ * 为什么需要：内容权重与阶段长度不一致时（practice 占 50% 分钟、强化期只占 35% 天），
+ * 旧逻辑会让 practice 整段溢出到冲刺期，把 review 挤成最后一周的巨型补丁。
+ */
+function allocateByCapacity(
+  total: number,
+  weights: Record<ChapterKind, number>,
+  capacities: RoundPhaseMinutes,
+): Record<ChapterKind, number> {
+  const out: Record<ChapterKind, number> = { learn: 0, practice: 0, review: 0 }
+  const kinds = (['learn', 'practice', 'review'] as ChapterKind[]).filter(kind => weights[kind] > 0)
+  if (kinds.length === 0 || total < MIN_UNIT_MINUTES) return out
+  const capOf = (kind: ChapterKind): number => {
+    const cap = capacities[kind]
+    // 0/缺省 = 没有对应阶段类：不约束，交给周切分向后溢出并计数
+    return cap && cap > 0 ? cap : Number.POSITIVE_INFINITY
+  }
+  let left = total
+  let open = [...kinds]
+  while (left >= MIN_UNIT_MINUTES && open.length > 0) {
+    const weightSum = open.reduce((sum, kind) => sum + weights[kind], 0)
+    let progressed = 0
+    const nextOpen: ChapterKind[] = []
+    for (const kind of open) {
+      const room = capOf(kind) - out[kind]
+      if (room < MIN_UNIT_MINUTES) continue
+      const remainingBudget = left - progressed
+      if (remainingBudget < MIN_UNIT_MINUTES) break
+      const share = Math.round(left * weights[kind] / weightSum)
+      const take = Math.min(share, Math.floor(room), remainingBudget)
+      if (take <= 0) continue
+      out[kind] += take
+      progressed += take
+      if (capOf(kind) - out[kind] >= MIN_UNIT_MINUTES) nextOpen.push(kind)
+    }
+    if (progressed === 0) break
+    left -= progressed
+    open = nextOpen
+  }
+  if (left > 0) {
+    const fallback = kinds.reduce((best, kind) => weights[kind] > weights[best] ? kind : best, kinds[0])
+    out[fallback] += left
+  }
+  return out
+}
+
 export const LEARN_SHARE: Record<string, number> = { 零基础: 0.6, 一般: 0.5, 较好: 0.3 }
 export const MASTERED_LEARN_WEIGHT = 0.3
 export const WEAK_PRACTICE_BONUS = 0.1
@@ -28,6 +80,9 @@ export const MIN_UNIT_MINUTES = 15
 const STRETCH_SPLIT = 2
 const STRETCH_MERGE = 0.5
 const MERGE_TARGET = 0.6
+// 合并只用于消除碎片,不能把整轮章节拼成一个巨型单元:
+// 单元过大时每一周都挂着同一串章节,复习/AI 细化都会原地打转(2026-12-11 评测:6-15 章一个单元)
+const MAX_BUNDLE_CHAPTERS = 3
 
 const SUBUNIT_SUFFIX: Record<ChapterKind, string[]> = {
   learn: ['基础精读', '配套练习', '自测复盘'],
@@ -77,6 +132,7 @@ function mergeThinUnits(units: RoundUnit[], metrics: RoundMetrics): RoundUnit[] 
     const bundle: RoundUnit = { ...unit, chapterIds: [...unit.chapterIds], chapterTitles: [...unit.chapterTitles] }
     index++
     while (index < units.length) {
+      if (bundle.chapterIds.length >= MAX_BUNDLE_CHAPTERS) break
       const next = units[index]
       const nextStretch = next.minutes / (next.estHours * 60)
       const bundleStretch = (bundle.minutes + next.minutes) / ((bundle.estHours + next.estHours) * 60)
@@ -110,6 +166,7 @@ export function planRoundUnits(
   foundation: string,
   weak: boolean,
   masteredChapterIds: string[],
+  phaseMinutes?: RoundPhaseMinutes,
 ): { units: RoundUnit[]; metrics: RoundMetrics } {
   const mastered = new Set(masteredChapterIds)
   const byKind: Record<ChapterKind, PlannedNode[]> = { learn: [], practice: [], review: [] }
@@ -134,16 +191,32 @@ export function planRoundUnits(
     return { units: [], metrics: { stretchSplitUnits: 0, mergedUnits: 0 } }
   }
 
-  // 1) 三轮分钟：review 按 estHours 占比；其余在 learn/practice 之间按基础水平配比（薄弱科目向 practice 倾斜 10pp）
-  const reviewMinutes = byKind.review.length ? Math.round(remaining * est(byKind.review) / totalEst) : 0
-  const rest = remaining - reviewMinutes
+  // 1) 三轮分钟：有阶段容量时按容量分配（内容权重只决定轮内怎么摊）；
+  //    没有时沿用旧口径 —— review 按 estHours 占比，其余在 learn/practice 之间按基础水平配比
   let learnShare = LEARN_SHARE[foundation] ?? 0.5
   if (weak) learnShare = Math.max(0.2, learnShare - WEAK_PRACTICE_BONUS)
   let learnMinutes: number
-  if (!byKind.practice.length) learnMinutes = rest
-  else if (!byKind.learn.length) learnMinutes = 0
-  else learnMinutes = Math.round(rest * learnShare)
-  const practiceMinutes = rest - learnMinutes
+  let practiceMinutes: number
+  let reviewMinutes: number
+  if (phaseMinutes) {
+    const reviewShare = byKind.review.length ? est(byKind.review) / totalEst : 0
+    const weights: Record<ChapterKind, number> = {
+      review: reviewShare,
+      learn: byKind.learn.length ? (1 - reviewShare) * (byKind.practice.length ? learnShare : 1) : 0,
+      practice: byKind.practice.length ? (1 - reviewShare) * (byKind.learn.length ? 1 - learnShare : 1) : 0,
+    }
+    const allocated = allocateByCapacity(remaining, weights, phaseMinutes)
+    learnMinutes = allocated.learn
+    practiceMinutes = allocated.practice
+    reviewMinutes = allocated.review
+  } else {
+    reviewMinutes = byKind.review.length ? Math.round(remaining * est(byKind.review) / totalEst) : 0
+    const rest = remaining - reviewMinutes
+    if (!byKind.practice.length) learnMinutes = rest
+    else if (!byKind.learn.length) learnMinutes = 0
+    else learnMinutes = Math.round(rest * learnShare)
+    practiceMinutes = rest - learnMinutes
+  }
 
   // 2) 轮内按权重分配；已掌握的 learn 节点权重 ×0.3；拉伸比越界时拆分 / 合并
   const metrics: RoundMetrics = { stretchSplitUnits: 0, mergedUnits: 0 }
