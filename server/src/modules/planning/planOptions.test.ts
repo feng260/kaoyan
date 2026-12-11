@@ -165,3 +165,66 @@ test('所有方案都保留 done 项并原样保留锁定项', () => {
     assert.ok(option.changes.length > 0)
   }
 })
+
+test('复习节奏任务固定:任何方案都不挪/不缩/不删,且照常占用当天容量', () => {
+  const cadence = item(2, '2026-11-04', 30, '数学', { cadence: 'weekly' })
+  const open = [
+    item(3, '2026-11-04', 90, '数学', { priority: 0 }),
+    item(4, '2026-11-04', 90, '英语', { priority: 2 }),
+  ]
+  const options = buildAdjustmentOptions(input([cadence, ...open], { '2026-11-03': 60, '2026-11-04': 150 }, {
+    intentKind: 'reduce_capacity', dailyCapacity: () => 120,
+  }))
+  assert.ok(options.length > 0)
+  for (const option of options) {
+    // 回炉任务在每条方案里都原样保留(不移动、不缩短、不删除)
+    const kept = option.after.find(entry => entry.id === 2)
+    assert.ok(kept, `${option.id} 丢了复习节奏任务`)
+    assert.equal(kept!.planDate, '2026-11-04')
+    assert.equal(kept!.minutes, 30)
+    assert.equal(kept!.cadence, 'weekly')
+    assert.ok(option.changes.every(change => change.id !== 2), `${option.id} 把复习节奏任务算进了变动`)
+    // 它的 30 分钟仍占当天容量:当天可用只有 150,排给可动项的额度不能超过 120
+    const openLoad = option.after
+      .filter(entry => entry.planDate === '2026-11-04' && entry.id !== 2)
+      .reduce((sum, entry) => sum + entry.minutes, 0)
+    assert.ok(openLoad <= 120, `${option.id} 没给复习节奏任务留出容量:${openLoad}`)
+  }
+  // drop 也不能拿它开刀:当天超载时删的是可动项
+  const drop = options.find(option => option.id === 'drop')!
+  assert.equal(drop.after.some(entry => entry.id === 2), true)
+  assert.equal(drop.impact.removedCount, 1)
+})
+
+test('复习节奏任务固定:容量扣减可判别(60+60+30 恰好填满当天,扣掉 30 后必须缩/挪)', () => {
+  const cadence = item(2, '2026-11-04', 30, '数学', { cadence: 'weekly' })
+  const open = [
+    item(3, '2026-11-04', 60, '数学', { priority: 0 }),
+    item(4, '2026-11-04', 60, '英语', { priority: 2 }),
+    item(5, '2026-11-04', 30, '数学', { priority: 0 }),
+  ]
+  const options = buildAdjustmentOptions(input([cadence, ...open], { '2026-11-03': 0, '2026-11-04': 150 }, {
+    intentKind: 'reduce_capacity', dailyCapacity: () => 120,
+  }))
+  // 可动项 60+60+30 = 150 恰好等于当天容量:若没扣复习节奏的 30 分钟,引擎会认为「本来就排得下」
+  // 而一条方案都不给;扣掉后只剩 120,必须缩短/顺延——这条用例专门咬住「扣容量」这一步
+  assert.ok(options.length > 0, '方案引擎没把复习节奏任务占的 30 分钟从当天容量里扣掉')
+  for (const option of options) {
+    const kept = option.after.find(entry => entry.id === 2)
+    assert.ok(kept, `${option.id} 丢了复习节奏任务`)
+    assert.equal(kept!.planDate, '2026-11-04')
+    assert.equal(kept!.minutes, 30)
+    assert.ok(option.changes.every(change => change.id !== 2))
+    const openLoad = option.after
+      .filter(entry => entry.planDate === '2026-11-04' && entry.id !== 2)
+      .reduce((sum, entry) => sum + entry.minutes, 0)
+    assert.ok(openLoad <= 120, `${option.id} 把可动项排到 ${openLoad} 分钟,超过扣除复习节奏后的 120`)
+  }
+  // 压缩方案必须真的缩了可动项(150 → ≤ 120),而不是原样排进去
+  const compress = options.find(option => option.id === 'compress')
+  assert.ok(compress, '应给出压缩方案')
+  const openTotal = compress!.after
+    .filter(entry => entry.id !== 2)
+    .reduce((sum, entry) => sum + entry.minutes, 0)
+  assert.ok(openTotal < 150, `压缩方案没有缩短可动项:${openTotal}`)
+})

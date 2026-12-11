@@ -62,18 +62,26 @@ export function buildPlanBudget(
   brief: PlanBrief,
   startDate: Date,
   examDate: Date,
-  options: { allowShortfall?: boolean } = {},
+  options: { allowShortfall?: boolean; blockedDates?: string[] } = {},
 ): PlanBudget {
   // 0.85 是浮点数,5000 × 0.408 会得到 2040.0000000000002 / 2039.9999999999998;
   // 直接 floor 会凭空少 1 分钟,加极小 epsilon 让整数边界稳定落在整数上
   const scaleMinutes = (minutes: number, scale: number) => Math.floor(minutes * scale + 1e-6)
   const start = dayStart(startDate)
   const exam = dayStart(examDate)
+  // 封锁日(法考客观题当天)编译器恒排 0 任务;若仍按净空闲计入容量,预算版会在
+  // 「档期紧」时通过落库闸(shortfall=0),却因为实际可编译天数少一天而在逐科
+  // 欠排校验处反复失败。这里把封锁日的 dayCap 与容量一并扣成 0,口径与编译器对齐。
+  const blocked = new Set(options.blockedDates ?? [])
   const dayCap = new Map<string, number>()
   let capacityMinutes = 0
   for (let cursor = start.getTime(); cursor < exam.getTime(); cursor += DAY_MS) {
     const date = new Date(cursor)
     const day = date.toISOString().slice(0, 10)
+    if (blocked.has(day)) {
+      dayCap.set(day, 0)
+      continue
+    }
     const capacity = Math.max(0, netAvailableMinutes(brief, date))
     capacityMinutes += capacity
     // 任务时长按 5 分钟粒度生成,日上限也钉到 5 分钟,否则 180×85%=153
@@ -251,7 +259,11 @@ export function buildPlanOverview(
   stages: OverviewStage[],
   items: OverviewItem[],
   budget = buildPlanBudget(brief, new Date(`${plan.startDate}T00:00:00.000Z`), new Date(`${plan.examDate}T00:00:00.000Z`)),
+  options: { blockedDates?: string[] } = {},
 ) {
+  // 封锁日(法考客观题当天)不排任务:逐日负荷里的容量也要显示为 0,
+  // 否则草案预览会展示出一整天的可用时间,与确认页/生成器的口径对不上
+  const blocked = new Set(options.blockedDates ?? [])
   const scheduled = new Map<string, number>()
   const beforeMilestone = new Map<string, number>()
   const dayMap = new Map<string, { minutes: number; count: number }>()
@@ -284,7 +296,7 @@ export function buildPlanOverview(
   })
   const days = Array.from(budget.dayCap.keys()).map(date => {
     const entry = dayMap.get(date) ?? { minutes: 0, count: 0 }
-    const capacity = netAvailableMinutes(brief, new Date(`${date}T00:00:00.000Z`))
+    const capacity = blocked.has(date) ? 0 : netAvailableMinutes(brief, new Date(`${date}T00:00:00.000Z`))
     return {
       date,
       capacityMinutes: capacity,

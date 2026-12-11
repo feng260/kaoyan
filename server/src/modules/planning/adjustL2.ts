@@ -55,7 +55,8 @@ export interface L2ValidateOptions {
 
 const L2_MAX_TOKENS = 1600
 
-function l2SystemPrompt(mode: L2Mode): string {
+/** L2 系统提示(导出供单测):目标无关,复习节奏任务已固定并从可重排集合移除 */
+export function l2SystemPrompt(mode: L2Mode): string {
   const modeRule = mode === 'add'
     ? '- 本次允许新增用户明确要求的任务;全部任务总分钟数必须等于原有总分钟数加新增分钟数,不得凭空增删其它任务。'
     : mode === 'drop'
@@ -64,9 +65,11 @@ function l2SystemPrompt(mode: L2Mode): string {
         ? '- 本次目标已下调;总分钟数不得超过原有总分钟数,可以按新目标减少任务。'
         : '- 全部任务的 minutes 总和必须等于窗口内现有任务的总分钟数(总量守恒,不凭空加减)。'
   return [
-    '你是考研备考计划的重排引擎。给你一个调整窗口:每天的可用分钟数(账本)、窗口内现有的任务清单(科目/标题/分钟)、科目白名单和里程碑。',
+    '你是备考/冲刺计划的重排引擎。给你一个调整窗口:每天的可用分钟数(账本)、窗口内现有的任务清单(科目/标题/分钟)、科目白名单和里程碑。',
     '请输出一份重排方案,只输出 JSON:{"tasks":[{"dayOffset":数字,"subject":"科目","title":"标题","minutes":数字}]}。',
     '规则:',
+    '- 窗口内的复习节奏任务(每周回炉/模考/阶段自测)已被固定,并从可重排集合里移除:任务清单里不会出现它们,你也不要输出它们;',
+    '  当天容量已扣掉这些固定任务占用的分钟,你只要保证每天输出不超过账本给的可用分钟即可。',
     '- dayOffset 从 0 开始,0 表示窗口第一天;所有任务必须落在窗口内。',
     '- subject 必须来自科目白名单;title 尽量沿用原任务标题,可以合并拆分,但每条不超过 30 字。',
     modeRule,
@@ -200,8 +203,17 @@ export function expandL2(tasks: L2Task[], windowFrom: string, pending: Adjustabl
       ?? list.find(item => !usedIds.has(item.id))
     if (match != null) {
       usedIds.add(match.id)
-      target.push({ id: match.id, subject: task.subject, title: task.title, planDate: day, minutes: task.minutes, status: 'pending' })
+      // 复用既有项时把章节归属与复习节奏一并带入快照,确认落库时更新路径会自然保留这些列
+      target.push({
+        id: match.id, subject: task.subject, title: task.title, planDate: day, minutes: task.minutes, status: 'pending',
+        chapterId: match.chapterId ?? null,
+        chapterTitle: match.chapterTitle ?? null,
+        chapterKind: match.chapterKind ?? null,
+        mastered: match.mastered === true,
+        cadence: match.cadence ?? null,
+      })
     } else {
+      // 新增任务不带章节字段,由服务端按目标日所在周回填(Task 2)
       target.push({ id: 0, subject: task.subject, title: task.title, planDate: day, minutes: task.minutes, status: 'pending' })
     }
   }

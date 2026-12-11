@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.yanzhong.app.ui.nav.Routes
+import com.yanzhong.app.ui.onboarding.CHECKPOINT_TARGET_TYPE
 import com.yanzhong.app.ui.onboarding.ExamDateField
 import com.yanzhong.app.ui.onboarding.ONBOARDING_STEPS
 import com.yanzhong.app.ui.onboarding.OnboardingPhase
@@ -102,6 +103,7 @@ fun PlanSetupScreen(padding: PaddingValues, navController: NavHostController, pr
                         // 档案完整时直接落在最后一题,可考期在第一步 —— 这里常驻一块考期,
                         // 想改日期的人不必先点两次「返回上一步」才找得到。
                         if (state.step > 0) {
+                            val fakao = state.targetType == CHECKPOINT_TARGET_TYPE
                             AppCard {
                                 Text("考试是哪天", style = MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.height(2.dp))
@@ -112,7 +114,20 @@ fun PlanSetupScreen(padding: PaddingValues, navController: NavHostController, pr
                                 )
                                 Spacer(Modifier.height(10.dp))
                                 // 与问卷第一步同一个组件:日历图标可点,不再是摆设
-                                ExamDateField(value = state.examDate, onValueChange = vm::setExamDate)
+                                ExamDateField(
+                                    value = state.examDate,
+                                    onValueChange = vm::setExamDate,
+                                    label = if (fakao) "主观题日期" else "考试日期"
+                                )
+                                if (fakao) {
+                                    // 与 StepTarget 同步:法考的客观题日也从这里改,回填/保存走同一份状态
+                                    Spacer(Modifier.height(10.dp))
+                                    ExamDateField(
+                                        value = state.checkpointExamDate,
+                                        onValueChange = vm::setCheckpointExamDate,
+                                        label = "客观题日期（可选）"
+                                    )
+                                }
                             }
                             Spacer(Modifier.height(20.dp))
                         }

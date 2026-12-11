@@ -72,11 +72,15 @@ interface Parts {
   open: WindowSnapshotItem[]
 }
 
+/**
+ * 锁定项与复习节奏任务都不进可重排集合,但照常占用当天容量:
+ * cadence(回炉/模考/自测)由调整引擎固定,任何方案都只能原样保留。
+ */
 function partsOf(before: WindowSnapshotItem[]): Parts {
   return {
     done: before.filter(item => item.status === 'done'),
-    locked: before.filter(item => item.status !== 'done' && item.locked === true),
-    open: before.filter(item => item.status !== 'done' && item.locked !== true),
+    locked: before.filter(item => item.status !== 'done' && (item.locked === true || item.cadence != null)),
+    open: before.filter(item => item.status !== 'done' && item.locked !== true && item.cadence == null),
   }
 }
 
@@ -193,7 +197,8 @@ function buildImpact(
     maxDayCapacity,
     shortfallMinutes: Math.max(0, totalAfter - capacityTotal),
     milestoneRiskCount,
-    lockedKeptCount: partsOf(after).locked.length,
+    // 指标口径保持「锁定的用户任务数」:复习节奏任务虽固定,但不计入锁定统计
+    lockedKeptCount: partsOf(after).locked.filter(item => item.locked === true).length,
   }
 }
 

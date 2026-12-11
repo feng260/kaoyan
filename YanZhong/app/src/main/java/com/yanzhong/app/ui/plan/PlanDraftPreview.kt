@@ -82,7 +82,11 @@ internal fun renderDraftHtml(draft: PlanDto, diff: TodayItemDiff, today: LocalDa
 </style></head><body><main><header><div class="eyebrow">DRAFT / 待确认</div><h1>""")
     text(draft.title)
     append("</h1><div class='meta'>")
-    text("${draft.startDate} — ${draft.examDate} · 第 ${draft.version} 版")
+    val checkpoint = draft.checkpointExamDate?.takeIf { it.isNotBlank() }
+    val checkpointText = checkpoint?.let {
+        " · ${draft.checkpointExamLabel?.takeIf { label -> label.isNotBlank() } ?: "客观题"} $it"
+    }.orEmpty()
+    text("${draft.startDate} — ${draft.examDate}$checkpointText · 第 ${draft.version} 版")
     append("</div></header>")
     overview?.let { ov ->
         append("<section><h2>预算表</h2>")
@@ -218,6 +222,8 @@ internal fun buildAdjustmentPreview(active: PlanDto?, adjustment: AdjustmentDto?
                 items += PlanItemDto(
                     id = change.id, subject = change.subject, title = to.title,
                     planDate = to.planDate, minutes = to.minutes.toInt(),
+                    // 调整单带回来的章节/节奏跟着进预览,预览卡与调整卡口径一致
+                    chapter = change.chapterTitle, cadence = change.cadence,
                 )
             }
         }

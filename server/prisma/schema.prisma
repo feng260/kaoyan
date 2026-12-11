@@ -231,6 +231,9 @@ model UserProfile {
   userGuid         String    @unique @db.VarChar(36)
   targetType       String    @default("考研") @db.VarChar(16) // 目标类型:考研/专升本/考公/法考/其他
   examDate         DateTime // 考试日期(UTC 零点)
+  // 双考试日期(法考):checkpointExamDate 是客观题日,examDate 始终是最终考试日(主观题);旧档案为空
+  checkpointExamDate  DateTime?
+  checkpointExamLabel String? @db.VarChar(16)
   dailyMinutes     Int // 每日可用学习时长(分钟)
   studyWindowsJson String?   @db.Text // JSON 数组:固定学习时段
   foundation       String?   @db.VarChar(16) // 基础情况:零基础/一般/较好
@@ -256,6 +259,9 @@ model Plan {
   status     String   @default("active") @db.VarChar(16) // draft/active/archived
   startDate  DateTime
   examDate   DateTime
+  // 双考试日期(法考):checkpointExamDate 是客观题日,examDate 始终是最终考试日(主观题);旧计划为空
+  checkpointExamDate  DateTime?
+  checkpointExamLabel String? @db.VarChar(16)
   version    Int      @default(1)
   documentJson String? @db.Text // 计划长文档(PlanDocument);旧版本计划可能为空
   // PlanSpec:生成计划的中间工件(阶段/周任务/科目配额/作息快照)。
@@ -311,6 +317,9 @@ model PlanItem {
   locked    Boolean  @default(false) // 锁定后 AI 调整不得移动/改内容/删除;手工仍可改
   chapter   String?  @db.VarChar(64) // 展示串「章节名 · 轮次」；旧计划为空
   chapterId String?  @db.VarChar(64) // 章节 id，供完成率聚合；与展示串分开存
+  chapterKind String?  @db.VarChar(8)   // learn/practice/review；旧计划为空
+  mastered   Boolean  @default(false)   // 已掌握章节的回顾任务
+  cadence    String?  @db.VarChar(8)    // weekly/mock/selftest；复习节奏任务
 
   plan  Plan      @relation(fields: [planId], references: [id], onDelete: Cascade)
   stage PlanStage @relation(fields: [stageId], references: [id], onDelete: Cascade)

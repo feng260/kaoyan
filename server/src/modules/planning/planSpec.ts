@@ -108,6 +108,10 @@ export type PlanSpec = {
   targetType: string
   startDate: string
   examDate: string
+  /** 法考双日期:客观题日(YYYY-MM-DD)。当天不排任务,且必须有阶段在此日结束 */
+  checkpointDate?: string | null
+  /** 客观题标签,如「客观题」 */
+  checkpointLabel?: string | null
   /** 确认事实快照:容量、日历区间、逐科里程碑都从这里读 */
   brief: PlanBrief
   /** 预算版计划的硬约束;旧行为(无剩余任务)为 null */
@@ -128,6 +132,9 @@ export type BuildPlanSpecInput = {
   targetType: string
   startDate: Date
   examDate: Date
+  /** 法考双日期:客观题日(YYYY-MM-DD);缺省 = 单日期计划,行为与旧版一致 */
+  checkpointDate?: string | null
+  checkpointLabel?: string | null
   brief: PlanBrief
   weakSubjects: string[]
   /** 已排好连续日期、并挂上 L2 周变体的阶段 */
@@ -497,6 +504,7 @@ function applyReviewCadence(
   brief: PlanBrief,
   dayCaps: Map<string, number> | undefined,
   syllabus: SyllabusPlan | null,
+  checkpointDate: string | null = null,
 ): void {
   const cadence = profile?.cadence
   if (!cadence || subjects.length === 0) return
@@ -504,6 +512,8 @@ function applyReviewCadence(
   for (const week of stage.weeks) {
     const days: Array<{ weekday: number; cap: number; used: number; count: number }> = []
     for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
+      // 客观题当天不排任务:节奏任务也不能占这天
+      if (day === checkpointDate) continue
       const date = fromIso(day)
       const cap = dayCaps?.get(day) ?? netAvailableMinutes(brief, date)
       const weekday = isoWeekday(date)
@@ -550,7 +560,7 @@ export function buildPlanSpec(input: BuildPlanSpecInput): PlanSpec {
       weeks: [],
     }
     specStage.weeks = buildStageWeeks(specStage, subjects, input.brief, stage.weekVariants ?? [], stage.startDate, stage.endDate, input.syllabus ?? null)
-    applyReviewCadence(specStage, profile, subjects, input.brief, input.budget?.dayCap, input.syllabus ?? null)
+    applyReviewCadence(specStage, profile, subjects, input.brief, input.budget?.dayCap, input.syllabus ?? null, input.checkpointDate ?? null)
     return specStage
   })
   if (input.budget) applyBudgetCaps(stages, subjects, input.budget)
@@ -560,6 +570,8 @@ export function buildPlanSpec(input: BuildPlanSpecInput): PlanSpec {
     targetType: input.targetType,
     startDate: iso(input.startDate),
     examDate: iso(input.examDate),
+    checkpointDate: input.checkpointDate ?? null,
+    checkpointLabel: input.checkpointLabel ?? null,
     brief: input.brief,
     budget: input.budget ? budgetView(input.budget) : null,
     syllabus: input.syllabus ?? null,
@@ -623,6 +635,8 @@ function compileDay(
   date: Date,
 ): GeneratedItem[] {
   const day = iso(date)
+  // 法考双日期:客观题当天不排任务(白天考试),任务全部落到前一天及之前
+  if (spec.checkpointDate === day) return []
   const capacity = netAvailableMinutes(spec.brief, date)
   const dayCap = spec.dayCaps[day]
   const budgetMinutes = dayCap === undefined ? capacity : Math.min(capacity, dayCap)
@@ -664,6 +678,7 @@ function compileDay(
         chapterId: task.chapterId, chapterTitle: task.chapterTitle,
         chapterKind: task.chapterKind, mastered: task.mastered === true,
       } : {}),
+      ...(task.cadence ? { cadence: task.cadence } : {}),
     })
   }
   // 选窗口的顺序按任务时长,展示顺序按钟表时间
@@ -696,6 +711,7 @@ export function compilePlanSpec(spec: PlanSpec): GeneratedPlan {
 
 export type SpecIssueCode =
   | 'STAGE_RANGE'
+  | 'CHECKPOINT_RANGE'
   | 'UNKNOWN_SUBJECT'
   | 'DUPLICATE_TITLE'
   | 'DAILY_OVERFLOW'
@@ -758,6 +774,16 @@ export function verifyPlanSpec(spec: PlanSpec, plan: GeneratedPlan): SpecVerific
         issues.push({ code: 'STAGE_RANGE', severity: 'error', stageIndex: index, message: `最后阶段结束于 ${stage.endDate},应为 ${expected}`, hint: `把最后阶段结束日改成考前一天 ${expected}` })
       }
     }
+  }
+
+  // 法考双日期:客观题日必须是一段结束。当天不排任务由编译器保证,
+  // 但缺了边界说明计划没有区分「客观冲刺」与「主观冲刺」,阶段主线与里程全会落错位置
+  if (spec.checkpointDate && !spec.stages.some(stage => stage.endDate === spec.checkpointDate)) {
+    issues.push({
+      code: 'CHECKPOINT_RANGE', severity: 'error',
+      message: `阶段没有在客观题日期 ${spec.checkpointDate} 结束`,
+      hint: '把客观题日期作为阶段边界,之后只排主观题冲刺,客观题当天不排任务',
+    })
   }
 
   // 日期 → 容量与任务
@@ -972,10 +998,25 @@ function chapterFieldsForWeek(spec: PlanSpec, subject: string, week: SpecWeek, s
   return chapterFieldsForSyllabus(spec.syllabus ?? null, subject, week, seed, title)
 }
 
-/** 本周容量最大的星期:补任务时优先塞进真正有空的那天 */
+/**
+ * 调整引擎回填用:某科在某天(按所在周)应挂的章节字段。
+ * 重排新增/合并出的任务没有章节,服务端按目标日所在周从 syllabus 里挑一个单元补上;
+ * 旧计划没有 spec.syllabus、或该周没有该科单元时返回空对象,调用方原样跳过。
+ */
+export function chapterFieldsForPlanDate(
+  spec: PlanSpec, subject: string, day: string,
+): Partial<Pick<SpecTask, 'chapterId' | 'chapterTitle' | 'chapterKind' | 'mastered'>> {
+  const stage = spec.stages.find(stage => stage.startDate <= day && day <= stage.endDate)
+  const week = stage?.weeks.find(week => week.startDate <= day && day <= week.endDate)
+  if (!week) return {}
+  return chapterFieldsForSyllabus(spec.syllabus ?? null, subject, week, 0, '')
+}
+
+/** 本周容量最大的星期:补任务时优先塞进真正有空的那天;客观题当天永远不是候选 */
 function bestWeekdays(spec: PlanSpec, week: SpecWeek): number[] {
   const days: Array<{ weekday: number; capacity: number }> = []
   for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
+    if (day === spec.checkpointDate) continue
     days.push({ weekday: isoWeekday(fromIso(day)), capacity: schedulableMinutes(spec, day, fromIso(day)) })
   }
   return days.sort((a, b) => b.capacity - a.capacity).map(item => item.weekday)
@@ -1057,6 +1098,7 @@ export function moveMinutesBeforeMilestone(spec: PlanSpec, subject: string, dead
       const days: Array<{ weekday: number; free: number; count: number }> = []
       for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
         if (day > deadline) break
+        if (day === spec.checkpointDate) continue
         const weekday = isoWeekday(fromIso(day))
         const cap = schedulableMinutes(spec, day, fromIso(day))
         const tasks = week.tasks.filter(task => task.weekday === weekday)
@@ -1172,6 +1214,8 @@ function fillBudgetDeficits(spec: PlanSpec, actions: string[]): void {
       for (const [stageIndex, stage] of spec.stages.entries()) {
         for (const week of stage.weeks) {
           for (let day = week.startDate; day <= week.endDate; day = addIsoDays(day, 1)) {
+            // 客观题当天不排任务,补足缺口时也不能把它当候选日
+            if (day === spec.checkpointDate) continue
             candidates.push({
               stageIndex, weekIndex: week.index, weekday: isoWeekday(fromIso(day)), date: day,
               early: milestoneDeadline ? day <= milestoneDeadline : true,

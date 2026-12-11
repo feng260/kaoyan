@@ -16,6 +16,7 @@ import org.junit.Test
 
 class PlanDraftTest {
     private val today = LocalDate.parse("2026-09-29")
+    private val decodeJson = Json { ignoreUnknownKeys = true }
     private fun item(id: Long, title: String, date: String = today.toString()) =
         PlanItemDto(id, 1, "数学", title, date, minutes = 45)
     private fun plan(status: String, items: List<PlanItemDto> = emptyList(), title: String = "计划") =
@@ -73,6 +74,64 @@ class PlanDraftTest {
         val html = renderDraftHtml(draft, compareTodayItems(draft, null, today), today, activeCompared = false)
         assertTrue(html.contains("当前计划读取失败"))
         assertFalse(html.contains("将移除 0 项"))
+    }
+
+    @Test fun planDtoDecodesCheckpointFields() {
+        val json = """{"id":1,"title":"t","startDate":"2026-12-11","examDate":"2027-10-20",
+          "checkpointExamDate":"2027-09-20","checkpointExamLabel":"客观题","stages":[],"items":[]}"""
+        val plan = decodeJson.decodeFromString<PlanDto>(json)
+        assertEquals("2027-09-20", plan.checkpointExamDate)
+        assertEquals("客观题", plan.checkpointExamLabel)
+    }
+
+    @Test fun oldPlanWithoutCheckpointDecodesToNull() {
+        val json = """{"id":2,"title":"t","startDate":"2026-12-11","examDate":"2027-10-20"}"""
+        val plan = decodeJson.decodeFromString<PlanDto>(json)
+        assertEquals(null, plan.checkpointExamDate)
+        assertEquals(null, plan.checkpointExamLabel)
+    }
+
+    @Test fun nextExamLinePointsAtCheckpointUntilItPasses() {
+        val before = LocalDate.parse("2027-09-01")
+        assertEquals(
+            "下一场：客观题 2027-09-20 · 全程到 2027-10-20",
+            nextExamLine("2027-10-20", "2027-09-20", "客观题", before)
+        )
+        // 客观题日当天仍算「下一场」;过了就只剩最终考试日
+        assertEquals(
+            "下一场：客观题 2027-09-20 · 全程到 2027-10-20",
+            nextExamLine("2027-10-20", "2027-09-20", "客观题", LocalDate.parse("2027-09-20"))
+        )
+        assertEquals(
+            "下一场：2027-10-20",
+            nextExamLine("2027-10-20", "2027-09-20", "客观题", LocalDate.parse("2027-09-21"))
+        )
+        // 单日期计划(非法考/旧计划)只报最终考试日
+        assertEquals("下一场：2027-10-20", nextExamLine("2027-10-20", null, null, before))
+    }
+
+    @Test fun briefExamLineHidesStaleCheckpointForNonFakaoTargets() {
+        // 法考用户切到考研后档案里仍残留旧的客观题日:非目标类型不得展示第二场考试
+        assertEquals("考试：2027-12-20", briefExamLine("考研", "2027-12-20", "2027-09-20", "客观题"))
+        assertEquals("考试：2027-12-20", briefExamLine("", "2027-12-20", "2027-09-20", "客观题"))
+        // 法考照旧展示两场;主考试日缺失时不显示考期行
+        assertEquals(
+            "考试：主观题 2027-10-20 / 客观题 2027-09-20",
+            briefExamLine("法考", "2027-10-20", "2027-09-20", "客观题")
+        )
+        assertEquals(null, briefExamLine("法考", " ", "2027-09-20", "客观题"))
+    }
+
+    @Test fun interviewGoalLineHidesStaleCheckpointForNonFakaoTargets() {
+        // 顶部目标行同理:考研档案带着残留客观题日时只能出现主观题(最终)日期
+        assertEquals("考研 · 考试 2027-12-20", goalLineText("考研", "2027-12-20", "2027-09-20", "客观题"))
+        assertEquals(
+            "法考 · 客观题 2027-09-20 / 主观题 2027-10-20",
+            goalLineText("法考", "2027-10-20", "2027-09-20", "客观题")
+        )
+        // 缺目标类型/主考试日时整行不渲染
+        assertEquals(null, goalLineText(null, "2027-10-20", null, null))
+        assertEquals(null, goalLineText("考研", " ", null, null))
     }
 
     @Test fun previewEscapesAllDtoContentAndRendersStructuredSections() {

@@ -160,6 +160,11 @@ function buildUserPrompt(input: AiPlanningInput): string {
     `问卷学习时段(以面谈确认的真实空闲时段为准):${input.studyWindows.join('、')}`,
     `问卷薄弱科目(仅在正式科目中倾斜):${weak.join('、')}`,
   ]
+  // 法考双日期:examDate 是主观题日,客观题日作为阶段边界单独提示;其他目标类型不消费 checkpoint
+  const checkpoint = checkpointIsoOf(input)
+  if (checkpoint) {
+    lines.push(`客观题日期:${checkpoint}(计划必须在此日结束一个阶段;当天不排任务;之后只安排主观题冲刺)`)
+  }
   if (input.brief && !briefIsEmpty(input.brief)) {
     lines.push('', '面谈得到的补充信息(必须体现在阶段与任务安排里):', briefToPrompt(input.brief))
   }
@@ -182,6 +187,20 @@ function buildUserPrompt(input: AiPlanningInput): string {
 
 function fmt(d: Date): string {
   return dayStart(d).toISOString().slice(0, 10)
+}
+
+/**
+ * 法考双日期:只有法考消费 checkpoint。用户切换过目标类型时档案里可能残留旧的客观题日,
+ * 其他目标类型一律忽略(清除动作留给客户端后续版本,这里不能因为脏字段拦生成)。
+ * ProfileInput 里 checkpointExamDate 是 Date(schema 已归一为 UTC 零点);
+ * 容忍传入字符串是防御旧调用方,统一折算成 YYYY-MM-DD。
+ */
+function checkpointIsoOf(input: AiPlanningInput): string | null {
+  if (input.targetType !== '法考') return null
+  const value = input.checkpointExamDate as Date | string | undefined | null
+  if (value === undefined || value === null || value === '') return null
+  const day = value instanceof Date ? value : new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`)
+  return Number.isNaN(day.getTime()) ? null : fmt(day)
 }
 
 function parseDay(value: unknown): Date | null {
@@ -326,6 +345,34 @@ export function ensureStageCoverage(stages: AiStage[], targetType: string, today
   })
   console.warn(`[planning] 骨架只给了 ${stages.length} 个阶段,长周期改用三段原型兜底`)
   return synthetic
+}
+
+/**
+ * 双日期(法考):把跨越客观题日的那一段拆成两段,保证客观题日正好是一段的结束日。
+ * 客观题当天不排任务由 PlanSpec 编译器保证;这里负责把主观题冲刺独立成阶段,
+ * 让阶段主线、里程碑与计划书都按「客观 / 主观」两段呈现(2026-12-11 双日期裁决)。
+ */
+export function splitStagesAtCheckpoint(stages: GeneratedStage[], checkpoint: string): GeneratedStage[] {
+  const out: GeneratedStage[] = []
+  for (const stage of stages) {
+    const start = stage.startDate.toISOString().slice(0, 10)
+    const end = stage.endDate.toISOString().slice(0, 10)
+    // 已经以客观题日收尾、或整段都在客观题日某一侧:不需要拆
+    if (checkpoint < start || checkpoint > end || checkpoint === end) {
+      out.push(stage)
+      continue
+    }
+    const checkpointDay = new Date(`${checkpoint}T00:00:00.000Z`)
+    out.push({ ...stage, endDate: checkpointDay })
+    out.push({
+      ...stage,
+      name: '主观冲刺期',
+      strategy: '客观题后只安排主观题案例、法条定位与模拟,不再开新内容',
+      startDate: new Date(checkpointDay.getTime() + 86_400_000),
+    })
+  }
+  // 拆分后阶段数可能变化:顺序号必须重新编号,落库闸按 sortOrder 对应阶段
+  return out.map((stage, index) => ({ ...stage, sortOrder: index }))
 }
 
 /**
@@ -488,6 +535,9 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   const today = dayStart(new Date())
   const exam = dayStart(input.examDate)
   const brief = input.brief
+  // 法考双日期:examDate 是主观题(最终)考试日,checkpoint 是客观题日;其他目标类型为 null
+  const checkpoint = checkpointIsoOf(input)
+  const checkpointLabel = checkpoint ? (input.checkpointExamLabel?.trim() || null) : null
   // 每日容量以课表净空闲为准,没有已确认的空闲时段就无法排计划
   if (!brief) throw new AiUnavailable('缺少已确认的空闲时段(课表/固定占用),无法排计划')
   const report = (percent: number, phase: PlanProgress['phase'], message: string) => {
@@ -532,7 +582,9 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   // 备考天数不足以容纳模型的全部阶段时(考试日期很近),只保留时间上最后的几段:
   // 临考时冲刺/模考的模板比基础段的更有用,也避免「每段至少 1 天」把计划推到考后。
   const usable = stages.slice(-Math.max(1, diffDays(exam, today)))
-  const ranges = layoutStages(ensureStageCoverage(usable, input.targetType, today, exam, brief.examSubjects.map(subject => subject.name)), today, exam)
+  const ranged = layoutStages(ensureStageCoverage(usable, input.targetType, today, exam, brief.examSubjects.map(subject => subject.name)), today, exam)
+  // 法考双日期:客观题日必须落在阶段边界上,跨越它的那段拆成「客观冲刺 + 主观冲刺期」
+  const ranges = checkpoint ? splitStagesAtCheckpoint(ranged, checkpoint) : ranged
   const confirmedSubjects = brief.examSubjects.map(subject => subject.name)
   const title = typeof parsed.title === 'string' && parsed.title.trim()
     ? parsed.title.trim().slice(0, 32)
@@ -543,6 +595,7 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   // 一周 40 小时这种根本执行不了的安排。
   const draftSpec = buildPlanSpec({
     title, targetType: input.targetType, startDate: today, examDate: exam,
+    checkpointDate: checkpoint, checkpointLabel,
     brief, weakSubjects: input.weakSubjects.filter(Boolean), stages: ranges,
     budget: input.budget ?? null,
   })
@@ -642,6 +695,7 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   const rebuild = () => {
     const nextSpec = buildPlanSpec({
       title, targetType: input.targetType, startDate: today, examDate: exam,
+      checkpointDate: checkpoint, checkpointLabel,
       brief, weakSubjects: input.weakSubjects.filter(Boolean), stages: ranges,
       budget: input.budget ?? null,
       syllabus,

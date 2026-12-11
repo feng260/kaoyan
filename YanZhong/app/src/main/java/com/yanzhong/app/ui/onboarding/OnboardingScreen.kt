@@ -275,6 +275,7 @@ internal fun StepDots(step: Int, total: Int = ONBOARDING_STEPS) {
 @Composable
 internal fun StepTarget(state: OnboardingUiState, vm: OnboardingViewModel) {
     val colors = MaterialTheme.colorScheme
+    val fakao = state.targetType == CHECKPOINT_TARGET_TYPE
     FieldLabel("你要准备的是", "不同考试的节奏差得很远,后面阶段的划分会跟着变")
     Spacer(Modifier.height(8.dp))
     SingleSelectChips(
@@ -289,8 +290,26 @@ internal fun StepTarget(state: OnboardingUiState, vm: OnboardingViewModel) {
     ExamDateField(
         value = state.examDate,
         onValueChange = vm::setExamDate,
+        // 法考先考客观题、后考主观题,这里的 examDate 始终是最终的主观题日
+        label = if (fakao) "主观题日期" else "考试日期",
         onImeNext = vm::next
     )
+    if (fakao) {
+        // 双日期:客观题日是可选的目标边界;不填就是一场考试,计划从今天排到主观题日
+        Spacer(Modifier.height(10.dp))
+        ExamDateField(
+            value = state.checkpointExamDate,
+            onValueChange = vm::setCheckpointExamDate,
+            label = "客观题日期（可选）",
+            onImeNext = vm::next
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "法考分客观题、主观题两场。填了客观题日期,计划会在那天收束客观题冲刺,之后只排主观题。",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant
+        )
+    }
     if (state.targetType == "考研") {
         Spacer(Modifier.height(6.dp))
         Text(
@@ -459,6 +478,8 @@ internal fun ExamDateField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** 字段名:法考把同一个组件分别用作「主观题日期」与「客观题日期（可选）」 */
+    label: String = "考试日期",
     onImeNext: () -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
@@ -492,7 +513,7 @@ internal fun ExamDateField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text("考试日期") },
+        label = { Text(label) },
         placeholder = { Text("2026-12-19") },
         leadingIcon = {
             // 48dp 触达:日历图标本身就是入口,不再只是装饰

@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildLedger, compressPendingToFit, expandL2, normalizeL2Tasks, validateIncrementalProposal, validateL2, type L2Task } from './adjustL2'
+import {
+  buildLedger, compressPendingToFit, expandL2, l2SystemPrompt, normalizeL2Tasks,
+  validateIncrementalProposal, validateL2, type L2Mode, type L2Task,
+} from './adjustL2'
+import { rankImportance } from './elasticAdjust'
 import type { AdjustableItem, WindowSnapshotItem } from './adjust'
 
 const DAYS = ['2026-09-29', '2026-09-30', '2026-10-01']
@@ -81,6 +85,56 @@ test('expandL2:同科不同题也复用;无匹配新增 id=0', () => {
   const added = target.find(item => item.id === 0)!
   assert.equal(added.subject, '政治')
   assert.equal(added.planDate, '2026-10-01')
+})
+
+test('expandL2:复用的既有任务保留章节与 cadence', () => {
+  const pending: AdjustableItem[] = [
+    { id: 7, subject: '数学一', title: '函数极限', planDate: '2026-12-12', minutes: 45, priority: 0, sortOrder: 0,
+      chapterId: 'math.limit', chapterTitle: '极限与连续 · 学习', chapterKind: 'learn', mastered: false, cadence: null },
+    { id: 8, subject: '英语一', title: '本周错题回炉', planDate: '2026-12-12', minutes: 30, priority: 0, sortOrder: 1,
+      chapterId: 'english.reading', chapterTitle: '阅读理解 · 复习', chapterKind: 'review', mastered: true, cadence: 'weekly' },
+  ]
+  const target = expandL2([
+    { dayOffset: 0, subject: '数学一', title: '函数极限', minutes: 45 },
+    { dayOffset: 1, subject: '英语一', title: '本周错题回炉', minutes: 30 },
+  ], '2026-12-11', pending)
+  const math = target.find(item => item.id === 7)!
+  assert.equal(math.chapterId, 'math.limit')
+  assert.equal(math.chapterTitle, '极限与连续 · 学习')
+  assert.equal(math.chapterKind, 'learn')
+  assert.equal(math.mastered, false)
+  assert.equal(math.cadence, null)
+  const english = target.find(item => item.id === 8)!
+  assert.equal(english.chapterId, 'english.reading')
+  assert.equal(english.chapterTitle, '阅读理解 · 复习')
+  assert.equal(english.mastered, true)
+  assert.equal(english.cadence, 'weekly')
+})
+
+test('expandL2:新增任务不带章节字段(由服务端回填)', () => {
+  const target = expandL2([{ dayOffset: 0, subject: '政治', title: '马原', minutes: 60 }], '2026-12-11', PENDING)
+  const added = target.find(item => item.id === 0)!
+  assert.equal(added.chapterId, undefined)
+  assert.equal(added.chapterTitle, undefined)
+  assert.equal(added.chapterKind, undefined)
+  assert.equal(added.mastered, undefined)
+  assert.equal(added.cadence, undefined)
+})
+
+test('l2SystemPrompt:不再写死考研,声明复习节奏任务已固定并从可重排集合移除', () => {
+  const modes: L2Mode[] = ['conserve', 'add', 'drop', 'scope']
+  for (const mode of modes) {
+    const prompt = l2SystemPrompt(mode)
+    // 计划已支持法考/专升本等目标,L2 提示不能只对考研说话
+    assert.ok(!prompt.includes('考研'), `mode=${mode} 的系统提示不应写死考研`)
+    assert.ok(prompt.includes('复习节奏'), `mode=${mode} 应声明复习节奏任务口径`)
+    assert.ok(prompt.includes('固定'), `mode=${mode} 应说明复习节奏任务被固定`)
+  }
+  // 四档模式的守恒规则仍然各不相同
+  assert.ok(l2SystemPrompt('conserve').includes('总量守恒'))
+  assert.ok(l2SystemPrompt('add').includes('新增'))
+  assert.ok(l2SystemPrompt('drop').includes('删除'))
+  assert.ok(l2SystemPrompt('scope').includes('下调'))
 })
 
 function snapOf(id: number, day: string, minutes: number, subject = '数学'): WindowSnapshotItem {
@@ -201,4 +255,28 @@ test('增量校验:合法增量返回应用后的快照,未提及项保持原样
   assert.equal(after.find(item => item.id === 2)!.minutes, 45)
   assert.deepEqual(after.find(item => item.id === 1), input.before[0])
   assert.deepEqual(after.find(item => item.id === 3), input.before[2])
+})
+
+test('增量校验:复习节奏任务在真实分级下是固定项,改日期/缩短/删除都被拒', () => {
+  const cadence = snap(9, DAYS[0], 30, { subject: '英语', cadence: 'weekly' })
+  const before = [snap(1, DAYS[0], 60), cadence]
+  // 与服务里的真实路径一致:分级统一来自 rankImportance,用户「明确可让」也盖不掉 cadence
+  const tiers = rankImportance(before, {
+    hints: [{ subject: '英语', level: 'elastic' }],
+    weakSubjects: [], milestones: new Map(), windowTo: DAYS[2],
+  })
+  assert.equal(tiers.get(9), 'fixed')
+  const input = {
+    before, tiers, days: DAYS,
+    capacity: new Map(DAYS.map(day => [day, 180] as const)),
+    milestones: new Map<string, string>(),
+    message: '明天没空',
+  }
+  assert.equal(validateIncrementalProposal({ changes: [{ id: 9, dayOffset: 1 }], drops: [] }, input).ok, false)
+  assert.equal(validateIncrementalProposal({ changes: [{ id: 9, minutes: 15 }], drops: [] }, input).ok, false)
+  assert.equal(validateIncrementalProposal({ changes: [], drops: [9] }, input).ok, false)
+  // 合法增量不碰 cadence:返回的快照里它原样保留
+  const checked = validateIncrementalProposal({ changes: [{ id: 1, dayOffset: 1 }], drops: [] }, input)
+  assert.equal(checked.ok, true)
+  assert.deepEqual(checked.after!.find(entry => entry.id === 9), cadence)
 })

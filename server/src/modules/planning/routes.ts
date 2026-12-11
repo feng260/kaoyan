@@ -237,6 +237,8 @@ const adjustSchema = z.object({
 /**
  * 行程调整:一句话描述突发情况,服务端解析意图并产出待确认调整单。
  * 返回 { adjustment, reply, plan }:adjustment 为 null 时 reply 是追问/闲聊回复。
+ * 结构性变化(考试日期/作息/科目/章节掌握)只带回 route/routeReason 让客户端跳档案/口径页,
+ * 服务端不自动写库;旧客户端忽略这两个字段。
  * 必须注册在 `/plans/:id` 之前(与 interview/timetable 同理)。
  */
 router.post('/plans/adjust', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {

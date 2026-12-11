@@ -165,7 +165,12 @@ val FOUNDATION_LEVELS = listOf("零基础", "一般", "较好")
 @Serializable
 data class ProfileDto(
     val targetType: String,
+    /** 最终考试日(法考=主观题日);计划和倒计时都以它为终点 */
     val examDate: String,
+    /** 法考等双阶段考试的客观题日(YYYY-MM-DD,早于 examDate);单日期目标/旧档案为 null */
+    val checkpointExamDate: String? = null,
+    /** 客观题日的展示名(服务端固定写「客观题」);旧档案为 null */
+    val checkpointExamLabel: String? = null,
     /** 服务端旧字段,已不再参与排计划(容量由课表空闲决定),保留仅为兼容响应 */
     val dailyMinutes: Int = 0,
     val studyWindows: List<String> = emptyList(),
@@ -188,8 +193,10 @@ data class ProfileDto(
  * 缺了它们服务端不会放行计划生成。
  */
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 data class ProfileReq(
     val targetType: String,
+    /** 最终考试日(法考=主观题日);始终发送,不受下面的双日期规则影响 */
     val examDate: String,
     val studyWindows: List<String>,
     val foundation: String,
@@ -203,7 +210,16 @@ data class ProfileReq(
     /** 校历第 1 周的周一(YYYY-MM-DD);空串表示不启用单双周 */
     val termWeekOneStart: String = "",
     val availabilityConfirmed: Boolean = false,
-    val commitmentsConfirmed: Boolean = false
+    val commitmentsConfirmed: Boolean = false,
+    /**
+     * 法考客观题日(YYYY-MM-DD)。
+     * 主 Json 开了 encodeDefaults,普通可空字段会被编码成 "checkpointExamDate": null,
+     * 而服务端 schema 是 optional string、拒收 null —— 所以缺省时必须整个键都不出现。
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val checkpointExamDate: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val checkpointExamLabel: String? = null
 )
 
 @Serializable
@@ -261,7 +277,15 @@ data class PlanItemDto(
     /** 锁定项不参与 AI 调整与自动重排;手工编辑仍可解锁后修改 */
     val locked: Boolean = false,
     /** 「章节名 · 轮次」小字标签；旧计划/无内容包时为 null */
-    val chapter: String? = null
+    val chapter: String? = null,
+    /** 内容包章节 id；旧计划/非章节任务为 null */
+    val chapterId: String? = null,
+    /** 章节类型 learn/practice/review；旧计划/非章节任务为 null */
+    val chapterKind: String? = null,
+    /** 生成该任务时章节是否已标记掌握（展示口径为「回顾」） */
+    val mastered: Boolean = false,
+    /** 复习节奏 weekly(回炉)/mock(模考)/selftest(自测)；普通任务为 null,旧计划恒为 null */
+    val cadence: String? = null
 )
 
 @Serializable
@@ -282,7 +306,11 @@ data class PlanDto(
     val source: String = "",
     val status: String = "",
     val startDate: String,
+    /** 最终考试日(法考=主观题日) */
     val examDate: String,
+    /** 法考客观题日(YYYY-MM-DD);单日期计划/旧计划为 null */
+    val checkpointExamDate: String? = null,
+    val checkpointExamLabel: String? = null,
     val version: Int = 1,
     val stale: Boolean = false,
     val stages: List<PlanStageDto> = emptyList(),
@@ -533,7 +561,11 @@ data class ChapterOptionDto(val id: String = "", val title: String = "")
 @Serializable
 data class BriefProfileDto(
     val targetType: String = "",
+    /** 最终考试日(法考=主观题日) */
     val examDate: String = "",
+    /** 法考客观题日(YYYY-MM-DD);单日期目标/旧服务端为 null */
+    val checkpointExamDate: String? = null,
+    val checkpointExamLabel: String? = null,
     val foundation: String? = null,
     val weakSubjects: List<String> = emptyList()
 )
@@ -882,7 +914,11 @@ data class AdjustmentChangeDto(
     val from: AdjustmentFieldDto? = null,
     val to: AdjustmentFieldDto? = null,
     /** 服务端给出的变动说明(如「缩短 60→45 分钟（可让）」);旧服务端为空 */
-    val note: String? = null
+    val note: String? = null,
+    /** 变动项的章节展示串「章节名 · 轮次」;旧服务端为空 */
+    val chapterTitle: String? = null,
+    /** 变动项的复习节奏 weekly/mock/selftest;普通任务为空 */
+    val cadence: String? = null
 )
 
 /** 待确认/已生效的调整单;changes 由服务端从前后快照重算 */
@@ -925,6 +961,13 @@ data class AdjustResp(
     /** lock_task 这类直接生效的意图为 true,无调整单也会改计划 */
     val changedPlan: Boolean = false,
     val usage: UsageSummaryDto? = null,
+    /**
+     * 结构性变化(考试日期/长期作息/科目/章节掌握)不走调整单,服务端只带回路由:
+     * 'l2'=已有重排单 / 'profile_setup'=去档案 / 'brief_sheet'=去确认章节口径;旧服务端为 null
+     */
+    val route: String? = null,
+    /** 路由原因:exam_date / availability / subjects / mastered */
+    val routeReason: String? = null,
     val serverTime: Long = 0
 )
 

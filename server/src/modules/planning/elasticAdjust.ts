@@ -316,6 +316,7 @@ export function buildElasticDemands(input: {
   const seen = new Set<number>()
   const tierOf = (item: WindowSnapshotItem): Tier => tiers.get(item.id) ?? 'normal'
   const onDay = (day: string) => items.filter(item => item.planDate === day)
+  // 固定项(done/locked/复习节奏)一律不进 demands:它们不进放置队列,原样留在原日期
   const push = (item: WindowSnapshotItem, reason: ElasticDemand['reason'], earliest: string) => {
     if (tierOf(item) === 'fixed' || seen.has(item.id)) return
     seen.add(item.id)
@@ -376,6 +377,7 @@ export function buildElasticDemands(input: {
 /**
  * 定级:
  * - done/locked 永远固定;
+ * - 复习节奏任务(回炉/模考/自测)固定:任何引擎都不得移动/缩小/删除,用户要点名走手工编辑;
  * - 用户本次明确「重要」> 明确「可让」> 弱科/窗口内里程碑默认保护 > 普通。
  * 只有用户话术能产生「可让」,系统不自行把任务判成低重要。
  */
@@ -396,7 +398,7 @@ export function rankImportance(
   const weak = new Set(input.weakSubjects)
   const tiers = new Map<number, Tier>()
   for (const item of items) {
-    if (item.status === 'done' || item.locked === true) {
+    if (item.status === 'done' || item.locked === true || item.cadence) {
       tiers.set(item.id, 'fixed')
       continue
     }

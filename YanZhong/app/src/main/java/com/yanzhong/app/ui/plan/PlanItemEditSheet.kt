@@ -66,6 +66,31 @@ internal fun dayRemainingMinutes(items: List<PlanItemDto>, capacity: Int, day: L
     return (capacity - planned).coerceAtLeast(0)
 }
 
+/** 编辑弹层只读归属行:章节/类型/节奏;旧任务三项全空返回 null(不展示空行) */
+internal fun planItemDetailLine(item: PlanItemDto): String? {
+    val parts = listOfNotNull(
+        item.chapter?.trim()?.takeIf { it.isNotEmpty() }?.let { "章节：$it" },
+        chapterKindLabel(item.chapterKind, item.mastered)?.let { "类型：$it" },
+        cadenceLabel(item.cadence)?.let { "节奏：$it（自动生成）" }
+    )
+    return parts.joinToString(" · ").takeIf { it.isNotEmpty() }
+}
+
+/**
+ * 删除确认正文:复习节奏任务(回炉/模考/自测)由系统按节奏生成,
+ * 必须把「删掉后不再自动生成」的风险说清楚;未知节奏串也按节奏任务提示,不能当普通任务轻描淡写。
+ */
+internal fun deleteConfirmMessage(title: String, cadence: String?): String {
+    val name = title.trim()
+    if (cadence.isNullOrBlank()) {
+        val quoted = if (name.isEmpty()) "这项任务" else "「$name」"
+        return "${quoted}会从计划里移除，确认后不可恢复。"
+    }
+    val label = cadenceLabel(cadence) ?: "复习节奏"
+    val subject = if (name.isEmpty()) "这是" else "「$name」是"
+    return "${subject}${label}任务，由复习节奏自动生成；删除后将不再自动生成，确认后不可恢复。"
+}
+
 /**
  * 单条任务的编辑弹层:日期 / 时长 / 标题 / 科目 / 锁定。
  * 手工编辑走硬上限(100% 空档),超了服务端会返回当天容量与建议缩短量。
@@ -90,6 +115,7 @@ internal fun PlanItemEditSheet(
     var locked by remember(initial) { mutableStateOf(initial?.locked == true) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showCadenceDeleteConfirm by remember { mutableStateOf(false) }
 
     AppSheet(
         title = if (initial == null) "添加任务" else "编辑任务",
@@ -152,6 +178,18 @@ internal fun PlanItemEditSheet(
             )
         }
         Spacer(Modifier.height(12.dp))
+
+        // 章节归属只读:编辑不改章节,只让考生知道这任务是哪个单元的哪一轮
+        initial?.let { item ->
+            planItemDetailLine(item)?.let { detail ->
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+        }
 
         AppCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -231,18 +269,42 @@ internal fun PlanItemEditSheet(
     }
 
     if (showDeleteConfirm && initial != null && onDelete != null) {
+        val cadenceTask = initial.cadence != null
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("删除这项任务？") },
-            text = { Text("「${initial.title}」会从计划里移除，确认后不可恢复。") },
+            title = { Text(if (cadenceTask) "删除复习节奏任务？" else "删除这项任务？") },
+            text = { Text(deleteConfirmMessage(initial.title, initial.cadence)) },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirm = false
-                    onDelete(initial)
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                    // 复习节奏任务要再过一道确认:手滑删掉后系统不会再自动补回来
+                    if (cadenceTask) showCadenceDeleteConfirm = true else onDelete(initial)
+                }) { Text(if (cadenceTask) "仍要删除" else "删除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showCadenceDeleteConfirm && initial != null && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showCadenceDeleteConfirm = false },
+            title = { Text("再次确认删除？") },
+            text = {
+                Text(
+                    "「${initial.title}」是复习节奏任务，删除后不会自动补回，" +
+                        "下一次生成计划前都不会再出现。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCadenceDeleteConfirm = false
+                    onDelete(initial)
+                }) { Text("确定删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCadenceDeleteConfirm = false }) { Text("取消") }
             }
         )
     }

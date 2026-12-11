@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildUserPrompt, normalizeAdjustIntent, parseBlockedRange, type AdjustIntentInput } from './adjustIntent'
+import {
+  buildSystemPrompt, buildUserPrompt, normalizeAdjustIntent, parseBlockedRange, type AdjustIntentInput,
+} from './adjustIntent'
 
 const input: AdjustIntentInput = {
   message: '明天有事',
@@ -116,6 +118,39 @@ test('buildUserPrompt:无历史时不出现对话段,兼容旧客户端', () => 
   const prompt = buildUserPrompt(input)
   assert.ok(!prompt.includes('最近对话'))
   assert.ok(prompt.includes('用户说(本次消息):明天有事'))
+})
+
+test('buildUserPrompt:窗口任务带回炉/模考/自测标记与章节,定位格式不变', () => {
+  const prompt = buildUserPrompt({
+    message: '明天没空', today: '2026-12-11', windowTo: '2026-12-25',
+    subjects: ['数学一'], brief: null,
+    windowItems: [
+      { planDate: '2026-12-12', subject: '数学一', title: '本周错题回炉', minutes: 30, cadence: 'weekly' },
+      { planDate: '2026-12-12', subject: '数学一', title: '函数极限', minutes: 45, chapterTitle: '极限与连续 · 学习' },
+      { planDate: '2026-12-13', subject: '数学一', title: '阶段自测', minutes: 60, cadence: 'selftest' },
+      { planDate: '2026-12-13', subject: '数学一', title: '套卷模考', minutes: 180, cadence: 'mock', locked: true },
+      { planDate: '2026-12-14', subject: '数学一', title: '旧计划任务', minutes: 20, cadence: null, chapterTitle: null },
+    ],
+  })
+  assert.ok(prompt.includes('[回炉]'))
+  assert.ok(prompt.includes('[模考]'))
+  assert.ok(prompt.includes('[自测]'))
+  assert.ok(prompt.includes('{极限与连续 · 学习}'))
+  // 原有定位字段(日期 | 科目 | 标题 | 分钟 | 已锁定)保持不变,标记只追加在后面
+  assert.ok(prompt.includes('- 2026-12-12 | 数学一 | 本周错题回炉 | 30 分钟'))
+  assert.ok(prompt.includes('- 2026-12-13 | 数学一 | 套卷模考 | 180 分钟 | 已锁定'))
+  // 无 cadence/章节的旧计划任务行不带任何标记(末尾无空段)
+  const legacyLine = prompt.split('\n').find(line => line.includes('旧计划任务'))
+  assert.equal(legacyLine, '- 2026-12-14 | 数学一 | 旧计划任务 | 20 分钟')
+})
+
+test('系统提示:复习节奏任务默认固定,要动必须用户点名并二次确认', () => {
+  const prompt = buildSystemPrompt()
+  assert.ok(prompt.includes('复习节奏任务'))
+  assert.ok(prompt.includes('回炉') && prompt.includes('模考') && prompt.includes('自测'))
+  // 用户笼统说「挪一下/删几条」时不能把复习节奏任务算进去,要追问
+  assert.ok(/点名/.test(prompt))
+  assert.ok(/追问/.test(prompt))
 })
 
 test('parseBlockedRange:两种常见写法与非法输入', () => {
@@ -377,4 +412,118 @@ test('reschedule:整体重排意图原样保留,无需任务/日期,缺省摘要
   assert.equal(intent.kind, 'reschedule')
   assert.equal(intent.needClarify, false)
   assert.match(intent.summary, /重排|重新排/)
+})
+
+// ---------- 结构性变化:考试日期/长期作息/科目/章节掌握 ----------
+
+test('change_exam_date:考试延期识别为新意图并带新日期(新日期可以超出调整窗口)', () => {
+  const intent = normalizeAdjustIntent(
+    { kind: 'change_exam_date', examDateChange: { finalDate: '2027-10-27' }, summary: '主观题延期' },
+    { message: '主观题延期到 10 月 27 日', today: '2026-12-11', windowTo: '2027-06-08', subjects: ['民法'], brief: null },
+  )
+  assert.equal(intent.kind, 'change_exam_date')
+  assert.equal(intent.examDateChange?.finalDate, '2027-10-27')
+  assert.equal(intent.needClarify, false)
+})
+
+test('change_exam_date:只改客观题日期时只带 checkpointDate;客观题晚于主观题则清空并追问', () => {
+  // 2026-10-10 超出调整窗口(2026-10-06)也算合法:新考试日期本来就在窗口外
+  const checkpointOnly = normalizeAdjustIntent(
+    { kind: 'change_exam_date', examDateChange: { checkpointDate: '2026-10-10' } }, input)
+  assert.equal(checkpointOnly.kind, 'change_exam_date')
+  assert.equal(checkpointOnly.examDateChange?.checkpointDate, '2026-10-10')
+  assert.equal(checkpointOnly.examDateChange?.finalDate, undefined)
+  assert.equal(checkpointOnly.needClarify, false)
+
+  const normal = normalizeAdjustIntent({
+    kind: 'change_exam_date',
+    examDateChange: { checkpointDate: '2027-09-19', finalDate: '2027-10-27' },
+  }, input)
+  assert.equal(normal.needClarify, false)
+  assert.deepEqual(normal.examDateChange, { checkpointDate: '2027-09-19', finalDate: '2027-10-27' })
+
+  // 顺序反了不猜:清掉两个日期,降级为追问(问清楚再路由)
+  const reversed = normalizeAdjustIntent({
+    kind: 'change_exam_date',
+    examDateChange: { finalDate: '2027-09-19', checkpointDate: '2027-10-27' },
+  }, input)
+  assert.equal(reversed.kind, 'change_exam_date')
+  assert.equal(reversed.needClarify, true)
+  assert.equal(reversed.examDateChange, undefined)
+  assert.match(reversed.clarifyQuestion, /考试日期/)
+})
+
+test('change_exam_date:过去日期/今天/非法格式/缺日期都不路由,先追问', () => {
+  for (const examDateChange of [
+    { finalDate: '2026-09-28' }, // 过去
+    { finalDate: '2026-09-29' }, // 就是今天,不是未来
+    { finalDate: '2027/10/27' }, // 格式不对
+    {},                          // 没给日期
+  ]) {
+    const intent = normalizeAdjustIntent({ kind: 'change_exam_date', examDateChange }, input)
+    assert.equal(intent.kind, 'change_exam_date')
+    assert.equal(intent.needClarify, true)
+    assert.equal(intent.examDateChange, undefined)
+    assert.match(intent.clarifyQuestion, /考试日期/)
+  }
+})
+
+test('change_exam_date:夹带窗口外 tasks/newTasks 不影响路由(这些字段对这个 kind 无意义)', () => {
+  const intent = normalizeAdjustIntent({
+    kind: 'change_exam_date',
+    examDateChange: { finalDate: '2027-10-27' },
+    // 模型偶尔仍会带出日程字段(甚至窗口外):不能因此把有效的考试日期变更降级成追问
+    tasks: [{ subject: '数学', date: '2026-09-30', targetDate: '2026-12-20' }],
+    newTasks: [{ subject: '数学', title: '补课', date: '2026-12-20', minutes: 60 }],
+  }, input)
+  assert.equal(intent.kind, 'change_exam_date')
+  assert.equal(intent.needClarify, false)
+  assert.equal(intent.examDateChange?.finalDate, '2027-10-27')
+})
+
+test('其他 kind 的窗口外 tasks/newTasks 仍然先追问(豁免只限 change_exam_date)', () => {
+  const mixed = normalizeAdjustIntent({
+    kind: 'add_task',
+    newTasks: [
+      { subject: '数学', title: '补课', date: '2026-09-30', minutes: 60 },
+      { subject: '数学', title: '补课', date: '2026-10-20', minutes: 60 }, // 窗口外 → 越界追问
+    ],
+  }, input)
+  assert.equal(mixed.needClarify, true)
+})
+
+test('提示词:考试日期不受调整窗口限制(系统提示与本次消息提示都写明例外)', () => {
+  const exemption = '考试日期不受调整窗口限制,可以晚于「最多可以调整到」的日期'
+  assert.ok(buildSystemPrompt().includes(exemption), '系统提示缺少考试日期豁免')
+  assert.ok(buildUserPrompt(input).includes(exemption), '用户提示缺少考试日期豁免')
+  // 其余日期口径保持原样:窗口内之外的日期仍要追问
+  assert.ok(buildSystemPrompt().includes('所有日期必须在给定窗口内,超出就追问'))
+  assert.ok(buildUserPrompt(input).includes('只允许这个日期及之前,且不早于今天'))
+})
+
+test('结构性 kind:长期作息/科目/章节掌握无需额外数据,摘要走兜底文案', () => {
+  const availability = normalizeAdjustIntent({ kind: 'change_availability' }, input)
+  assert.equal(availability.kind, 'change_availability')
+  assert.equal(availability.needClarify, false)
+  assert.match(availability.summary, /作息/)
+
+  const subjects = normalizeAdjustIntent({ kind: 'change_subjects' }, input)
+  assert.equal(subjects.kind, 'change_subjects')
+  assert.match(subjects.summary, /科目/)
+
+  const mastered = normalizeAdjustIntent({ kind: 'change_mastered' }, input)
+  assert.equal(mastered.kind, 'change_mastered')
+  assert.match(mastered.summary, /掌握|学完/)
+})
+
+test('系统提示:结构性变化有独立的 change_* 规则与 examDateChange 字段说明', () => {
+  const prompt = buildSystemPrompt()
+  for (const kind of ['change_exam_date', 'change_availability', 'change_subjects', 'change_mastered']) {
+    assert.ok(prompt.includes(kind), `系统提示缺少 ${kind}`)
+  }
+  assert.ok(prompt.includes('examDateChange'))
+  assert.ok(prompt.includes('长期作息'))
+  assert.ok(prompt.includes('某章已学完'))
+  // 长期变化不能塞进日程调整
+  assert.ok(/不要塞进日程调整|不要把这些长期变化/.test(prompt))
 })

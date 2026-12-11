@@ -7,6 +7,7 @@ import type { AiWeekVariant, GeneratedStage } from './generator'
 import type { SyllabusPlan } from './knowledge/syllabus'
 import {
   buildPlanSpec,
+  chapterFieldsForPlanDate,
   compilePlanSpec,
   moveMinutesBeforeMilestone,
   repairPlanSpec,
@@ -524,6 +525,14 @@ test('复习节奏: 有 GoalProfile 的计划每周有错题回炉，阶段末�
   assert.ok(weeks.some(week => week.tasks.some(task => task.cadence === 'mock')))
 })
 
+test('编译: cadence 与章节字段透传到计划项', () => {
+  const spec = baseSpec()
+  const items = compilePlanSpec(spec).items
+  assert.ok(items.some(item => item.cadence === 'weekly'), '没有 cadence 任务')
+  assert.ok(items.every(item => item.chapterKind === undefined
+    || ['learn', 'practice', 'review'].includes(item.chapterKind)))
+})
+
 test('预算版: 周目标按预算摊回各周，总和等于 targetMinutes', () => {
   const start = new Date(Date.UTC(2026, 0, 1))
   const exam = addDays(start, 30)
@@ -542,6 +551,29 @@ test('预算版: 周目标按预算摊回各周，总和等于 targetMinutes', (
   const targets = spec.stages.flatMap(stage => stage.weeks.map(week => week.targetMinutes))
   assert.equal(targets.reduce((sum, value) => sum + value, 0), budget.targetMinutes)
   assert.ok(targets.every(value => value >= 0))
+})
+
+test('chapterFieldsForPlanDate: 按目标日所在周取章节,周外/无单元/旧计划返回空对象', () => {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 120)
+  const brief = sampleBrief(start)
+  const draft = buildPlanSpec({ title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [], stages: stagesFor(start, exam, () => []) })
+  const syllabus = syllabusForFirstWeek(draft, 5000)
+  const spec = buildPlanSpec({
+    title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [],
+    stages: stagesFor(start, exam, () => []), syllabus,
+  })
+  const week = spec.stages[0].weeks[0]
+  // 周内任意一天都回填到该周的单元;标题取单元本身(新建任务没有标题可匹配)
+  assert.deepEqual(chapterFieldsForPlanDate(spec, '数学二', week.startDate), {
+    chapterId: 'math.limit', chapterTitle: '极限与连续', chapterKind: 'learn', mastered: false,
+  })
+  assert.equal(chapterFieldsForPlanDate(spec, '数学二', week.endDate).chapterId, 'math.limit')
+  // 该周没有该科单元、没有 syllabus 的旧计划、以及周之外的日期都返回空对象
+  assert.deepEqual(chapterFieldsForPlanDate(spec, '英语二', week.startDate), {})
+  assert.deepEqual(chapterFieldsForPlanDate(spec, '数学二', addDays(exam, 1).toISOString().slice(0, 10)), {})
+  const plain = buildPlanSpec({ title: 't', targetType: '考研', startDate: start, examDate: exam, brief, weakSubjects: [], stages: stagesFor(start, exam, () => []) })
+  assert.deepEqual(chapterFieldsForPlanDate(plain, '数学二', week.startDate), {})
 })
 
 test('syllabus: 多章节组合单元的补排任务用短标签，不拼接整串章节名', () => {
@@ -579,4 +611,99 @@ test('syllabus: 多章节组合单元的补排任务用短标签，不拼接整�
   assert.ok(added, '没有补出组合单元任务')
   assert.ok(!added.title.includes(' + '), added.title)
   assert.ok(added.title.includes('等3章'), added.title)
+})
+
+// ---------- 双日期(法考 checkpoint) ----------
+
+/** 双日期 spec:第一段在客观题日结束(boundary=aligned)或提前一天结束(boundary=inside) */
+function dualDateSpec(checkpoint: string, boundary: 'aligned' | 'inside' = 'aligned'): PlanSpec {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 120)
+  const checkpointDay = new Date(`${checkpoint}T00:00:00.000Z`)
+  const firstEnd = boundary === 'aligned' ? checkpointDay : addDays(checkpointDay, -1)
+  const stages: GeneratedStage[] = [
+    {
+      name: '客观冲刺期', startDate: start, endDate: firstEnd, sortOrder: 0,
+      strategy: '客观题冲刺', milestones: [], weekVariants: [sampleVariant('strengthen')],
+    },
+    {
+      name: '主观冲刺期', startDate: addDays(firstEnd, 1), endDate: addDays(exam, -1), sortOrder: 1,
+      strategy: '主观题案例与法条定位', milestones: [], weekVariants: [sampleVariant('sprint')],
+    },
+  ]
+  return buildPlanSpec({
+    title: '法考双日期计划', targetType: '法考', startDate: start, examDate: exam,
+    brief: sampleBrief(start), weakSubjects: ['数学二'], stages,
+    checkpointDate: checkpoint, checkpointLabel: '客观题',
+  })
+}
+
+test('双日期: 客观题当天不排任务,且阶段必须在客观题日结束', () => {
+  const checkpoint = '2026-03-10'
+  const spec = dualDateSpec(checkpoint)
+  assert.equal(spec.checkpointDate, checkpoint)
+  assert.equal(spec.checkpointLabel, '客观题')
+
+  const plan = compilePlanSpec(spec)
+  assert.equal(plan.items.filter(item => iso(item.planDate) === checkpoint).length, 0, '客观题当天排了任务')
+  // 前一天/次日仍有任务:跳过的是单日,不是整段
+  assert.ok(plan.items.some(item => iso(item.planDate) === '2026-03-09'), '客观题前一天没有任务')
+  assert.ok(plan.items.some(item => iso(item.planDate) === '2026-03-11'), '客观题次日没有任务')
+
+  const verification = verifyPlanSpec(spec, plan)
+  assert.equal(verification.issues.filter(issue => issue.code === 'CHECKPOINT_RANGE').length, 0,
+    verification.issues.map(issue => issue.code).join(','))
+})
+
+test('双日期: 阶段没有在客观题日结束时报 CHECKPOINT_RANGE', () => {
+  const spec = dualDateSpec('2026-03-10', 'inside')
+  const plan = compilePlanSpec(spec)
+  const verification = verifyPlanSpec(spec, plan)
+  const issue = verification.issues.find(item => item.code === 'CHECKPOINT_RANGE')
+  assert.ok(issue, verification.issues.map(item => item.code).join(','))
+  assert.equal(issue!.severity, 'error')
+  assert.ok(issue!.message.includes('客观题'), issue!.message)
+  assert.equal(verification.ok, false)
+  // 校验报错不妨碍编译器保证客观题当天没有任务
+  assert.equal(plan.items.filter(item => iso(item.planDate) === '2026-03-10').length, 0)
+})
+
+test('双日期: 单日期计划没有 checkpoint 字段,编译与校验保持旧行为', () => {
+  const spec = baseSpec()
+  assert.equal(spec.checkpointDate ?? null, null)
+  assert.equal(spec.checkpointLabel ?? null, null)
+  const plan = compilePlanSpec(spec)
+  assert.equal(verifyPlanSpec(spec, plan).issues.some(issue => issue.code === 'CHECKPOINT_RANGE'), false)
+  assert.ok(plan.items.some(item => iso(item.planDate) === spec.startDate), '计划首日应有任务')
+})
+
+test('双日期: 预算补足与定向修复都不会把任务补到客观题当天', () => {
+  const start = new Date(Date.UTC(2026, 0, 1))
+  const exam = addDays(start, 30)
+  const checkpoint = iso(addDays(start, 10))
+  const checkpointDay = new Date(`${checkpoint}T00:00:00.000Z`)
+  const brief = budgetBrief(start, [400, 300, 200, 300])
+  const budget = buildPlanBudget(brief, start, exam)
+  // 变体里完全没有政治:触发 fillBudgetDeficits 的补足路径,看它会不会把任务塞到客观题那天
+  const politicsFree = (phase: PlaybookPhase): AiWeekVariant[] =>
+    [sampleVariant(phase).filter(task => task.subject !== '政治')]
+  const spec = buildPlanSpec({
+    title: '双日期预算版', targetType: '法考', startDate: start, examDate: exam, brief, weakSubjects: [],
+    stages: [
+      { name: '客观冲刺期', startDate: start, endDate: checkpointDay, sortOrder: 0, weekVariants: politicsFree('strengthen') },
+      { name: '主观冲刺期', startDate: addDays(checkpointDay, 1), endDate: addDays(exam, -1), sortOrder: 1, weekVariants: politicsFree('sprint') },
+    ],
+    budget, checkpointDate: checkpoint, checkpointLabel: '客观题',
+  })
+  const verification = verifyPlanSpec(spec, compilePlanSpec(spec))
+  assert.ok(verification.issues.some(issue => issue.code === 'SUBJECT_UNDER_BUDGET' && issue.subject === '政治'))
+
+  const repaired = repairPlanSpec(spec, verification)
+  const repairedPlan = compilePlanSpec(repaired.spec)
+  assert.equal(repairedPlan.items.some(item => iso(item.planDate) === checkpoint), false, '客观题当天被补了任务')
+  const politics = repairedPlan.items
+    .filter(item => item.subject === '政治')
+    .reduce((sum, item) => sum + item.minutes, 0)
+  const target = budget.subjects.find(subject => subject.name === '政治')!.budgetMinutes
+  assert.ok(politics + 15 >= target, `政治只补到 ${politics}/${target} 分钟`)
 })

@@ -21,7 +21,27 @@ import com.yanzhong.app.ui.theme.SecondaryButton
 import com.yanzhong.app.ui.theme.StatusPill
 import com.yanzhong.app.ui.theme.TextAction
 
-/** 单条变动的一行描述,如「挪动 · 数学 · 09-30 → 10-01」 */
+/** 复习节奏代码 → 中文徽标(回炉/模考/自测);null/未知/脏字符串一律返回 null,旧计划不打标签也不崩 */
+internal fun cadenceLabel(cadence: String?): String? = when (cadence?.trim()?.lowercase()) {
+    "weekly" -> "回炉"
+    "mock" -> "模考"
+    "selftest" -> "自测"
+    else -> null
+}
+
+/**
+ * 章节类型代码 → 中文徽标(学习/练习/复习)。
+ * 与服务端 `chapterDisplay` 同口径:学习章已掌握时展示「回顾」;未知类型返回 null。
+ */
+internal fun chapterKindLabel(kind: String?, mastered: Boolean = false): String? =
+    when (kind?.trim()?.lowercase()) {
+        "learn" -> if (mastered) "回顾" else "学习"
+        "practice" -> "练习"
+        "review" -> "复习"
+        else -> null
+    }
+
+/** 单条变动的一行描述,如「挪动 · 数学 · 09-30 → 10-01」;带节奏/章节时在动作后追加 */
 internal fun adjustmentChangeLine(change: AdjustmentChangeDto): String {
     val subject = change.subject.ifBlank { "任务" }
     val base = when (change.kind) {
@@ -34,8 +54,63 @@ internal fun adjustmentChangeLine(change: AdjustmentChangeDto): String {
         "removed" -> "删除 · $subject · ${change.from?.title.orEmpty()}"
         else -> "调整 · $subject · ${change.from?.title.orEmpty()}"
     }
-    val note = change.note?.takeIf { it.isNotBlank() } ?: return base
-    return "$base · $note"
+    val tags = listOfNotNull(
+        cadenceLabel(change.cadence),
+        change.chapterTitle?.trim()?.takeIf { it.isNotEmpty() }
+    )
+    val withTags = if (tags.isEmpty()) base else "$base · ${tags.joinToString(" · ")}"
+    val note = change.note?.takeIf { it.isNotBlank() } ?: return withTags
+    return "$withTags · $note"
+}
+
+/**
+ * 结构性变化的路由卡:考试日期/长期作息/科目/章节掌握这类改动不能在对话里自动写档案,
+ * 只把考生引到现有档案页或口径面板,由本人在那边改完再走既有的重新生成流程。
+ */
+@Composable
+internal fun RouteCard(
+    /** true=去确认章节口径(brief_sheet);false=去档案页修改 */
+    briefSheet: Boolean,
+    body: String,
+    actionLabel: String,
+    enabled: Boolean,
+    loading: Boolean = false,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AppCard(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (briefSheet) "需要先确认章节口径" else "需要先去档案修改",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(if (briefSheet) "去确认" else "去档案", PillTone.NEUTRAL)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            SecondaryButton(
+                text = "先不用",
+                onClick = onDismiss,
+                enabled = enabled,
+                modifier = Modifier.weight(1f)
+            )
+            PrimaryButton(
+                text = actionLabel,
+                onClick = onAction,
+                enabled = enabled,
+                loading = loading,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
 }
 
 /**
@@ -58,6 +133,8 @@ internal fun AdjustmentCard(
     onSelectOption: (String) -> Unit = {},
     onUndo: (() -> Unit)? = null,
     onPreview: (() -> Unit)? = null,
+    /** 计划里含复习节奏任务时由调用方置 true:即使这批变动没碰到也要提示固定口径 */
+    showCadenceHint: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     AppCard(modifier = modifier) {
@@ -97,6 +174,15 @@ internal fun AdjustmentCard(
             Text(
                 "…共 ${changes.size} 条变动，确认后可在计划页查看全部",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        // 复习节奏任务默认固定:调整只会动普通任务,碰到它们必须点名;这里把风险说在前面
+        if (showCadenceHint || changes.any { it.cadence != null }) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "复习节奏任务（回炉/模考/自测）默认固定，不会被自动移动或删除；确需改动请点名说明。",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

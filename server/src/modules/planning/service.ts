@@ -6,11 +6,12 @@ import { env, llmConfigured, visionConfigured } from '../../config/env'
 import { addDays, dayStart, diffDays, profileInputSchema, MIN_DAILY_MINUTES, MAX_DAILY_MINUTES, type ProfileInput } from './schemas'
 import type { GeneratedPlan, GeneratedStage } from './generator'
 import { AiUnavailable, generateAiPlan, type AiPlanningInput, type PlanProgress } from './aiGenerator'
-import type { PlanSpec } from './planSpec'
+import { chapterFieldsForPlanDate, type PlanSpec } from './planSpec'
 import { GenerationJobStore, type PlanGenerationJob } from './generationJobs'
 import { aiAlert } from '../usage/aiAlert'
 import { generatePlanDocument } from './aiDocument'
 import { runPlanInterview, type InterviewInput, type InterviewResult } from './aiCoach'
+import { buildGoalContext } from './goalContext'
 import { parseTimetableImage, type TimetableImage, type TimetableResult } from './timetable'
 import { briefIsEmpty, normalizeBrief, assessPlanningFacts, netAvailableMinutes, documentMatchesSubjects, type PlanBrief, type PlanDocument } from './document'
 import { KAOYAN_KNOWN_SUBJECT_NAMES } from './planExemplar'
@@ -27,7 +28,7 @@ import {
   runIncrementalAdjust, validateIncrementalProposal, type IncrementalInput, type IncrementalProposal,
   type L2Input, type L2Mode, type L2Task,
 } from './adjustL2'
-import { runAdjustIntent, type AdjustIntent, type AdjustIntentInput } from './adjustIntent'
+import { runAdjustIntent, type AdjustIntent, type AdjustIntentInput, type AdjustRoute } from './adjustIntent'
 import {
   briefContextHash, briefHash, budgetView, buildPlanBudget, buildPlanOverview, capacityByWeekday,
   PLAN_LOAD_FACTOR, REVIEW_SUBJECT, type PlanBudget,
@@ -92,6 +93,10 @@ export interface PlanningDb {
 export interface PublicProfile {
   targetType: string
   examDate: string
+  /** 客观题日期(法考双日期);单日期档案为 null */
+  checkpointExamDate: string | null
+  /** 客观题标签,如「客观题」;单日期档案为 null */
+  checkpointExamLabel: string | null
   dailyMinutes: number
   studyWindows: string[]
   foundation: string | null
@@ -121,6 +126,14 @@ export interface PublicPlanItem {
   locked: boolean
   /** 章节展示串「章节名 · 轮次」;旧计划或非内容包科目为 null */
   chapter: string | null
+  /** 章节 id,供按章节聚合完成率;旧计划或非内容包科目为 null */
+  chapterId: string | null
+  /** 章节任务类型 learn/practice/review;旧计划为空 */
+  chapterKind: 'learn' | 'practice' | 'review' | null
+  /** 已掌握章节的回顾任务 */
+  mastered: boolean
+  /** 复习节奏任务 weekly/mock/selftest;普通任务为 null */
+  cadence: 'weekly' | 'mock' | 'selftest' | null
 }
 
 export interface PublicPlan {
@@ -131,6 +144,10 @@ export interface PublicPlan {
   status: string
   startDate: string
   examDate: string
+  /** 客观题日期(法考双日期);建表前生成的旧计划为 null */
+  checkpointExamDate: string | null
+  /** 客观题标签;旧计划为 null */
+  checkpointExamLabel: string | null
   version: number
   /** 档案改过但计划还没重建:客户端应提示「重新生成」而不是直接换掉用户今天的安排 */
   stale: boolean
@@ -314,6 +331,10 @@ function profileSnapshot(row: any): string {
     targetType: row.targetType, examDate: dateOnly(row.examDate), dailyMinutes: row.dailyMinutes,
     studyWindows: jsonArray(row.studyWindowsJson), foundation: row.foundation,
     weakSubjects: jsonArray(row.weakSubjectsJson), brief: jsonObject(row.briefJson),
+    // checkpoint 只在非空时进快照:旧档案没有这两列,若写死 null 键,
+    // 升级后所有旧计划的快照字符串都会对不上、被误判 stale(要求旧计划不受影响)
+    ...(row.checkpointExamDate ? { checkpointExamDate: dateOnly(row.checkpointExamDate) } : {}),
+    ...(row.checkpointExamLabel ? { checkpointExamLabel: row.checkpointExamLabel } : {}),
   })
 }
 
@@ -338,6 +359,8 @@ function serializeProfile(row: any): PublicProfile {
   return {
     targetType: row.targetType,
     examDate: dateOnly(row.examDate),
+    checkpointExamDate: row.checkpointExamDate ? dateOnly(row.checkpointExamDate) : null,
+    checkpointExamLabel: row.checkpointExamLabel ?? null,
     dailyMinutes: Number(row.dailyMinutes ?? 0),
     studyWindows: jsonArray(row.studyWindowsJson),
     foundation: row.foundation ?? null,
@@ -367,6 +390,8 @@ function serializePlan(row: any, stages: any[], items: any[], stale: boolean): P
     status: row.status,
     startDate: dateOnly(row.startDate),
     examDate: dateOnly(row.examDate),
+    checkpointExamDate: row.checkpointExamDate ? dateOnly(row.checkpointExamDate) : null,
+    checkpointExamLabel: row.checkpointExamLabel ?? null,
     version: Number(row.version ?? 1),
     stale,
     document: jsonObject(row.documentJson) as PlanDocument | null,
@@ -394,6 +419,10 @@ function serializePlan(row: any, stages: any[], items: any[], stale: boolean): P
       startTime: i.startTime ?? null,
       locked: i.locked === true,
       chapter: i.chapter ?? null,
+      chapterId: i.chapterId ?? null,
+      chapterKind: (i.chapterKind ?? null) as 'learn' | 'practice' | 'review' | null,
+      mastered: i.mastered === true,
+      cadence: (i.cadence ?? null) as 'weekly' | 'mock' | 'selftest' | null,
     })),
     progress: {
       totalItems: items.length,
@@ -434,6 +463,12 @@ function toAdjustable(row: any): AdjustableItem {
     planDate: dateOnly(row.planDate), minutes: Number(row.minutes ?? 0),
     priority: Number(row.priority ?? 0), sortOrder: Number(row.sortOrder ?? 0),
     locked: row.locked === true,
+    // row.chapter 是「章节名 · 轮次」展示串,原样放进 chapterTitle,写回时不再二次拼轮次
+    chapterId: row.chapterId ?? null,
+    chapterTitle: row.chapter ?? null,
+    chapterKind: (row.chapterKind ?? null) as 'learn' | 'practice' | 'review' | null,
+    mastered: row.mastered === true,
+    cadence: (row.cadence ?? null) as 'weekly' | 'mock' | 'selftest' | null,
   }
 }
 
@@ -446,7 +481,37 @@ function toSnapshot(items: any[]): WindowSnapshotItem[] {
     slot: row.slot ?? null,
     priority: Number(row.priority ?? 0),
     sortOrder: Number(row.sortOrder ?? 0),
+    // 与 toAdjustable 同口径:chapterTitle 直接携带展示串
+    chapterId: row.chapterId ?? null,
+    chapterTitle: row.chapter ?? null,
+    chapterKind: (row.chapterKind ?? null) as 'learn' | 'practice' | 'review' | null,
+    mastered: row.mastered === true,
+    cadence: (row.cadence ?? null) as 'weekly' | 'mock' | 'selftest' | null,
   }))
+}
+
+/**
+ * 给新增/合并出的任务回填章节:按目标日所在周从计划工件(specJson)的章节排期里取。
+ * chapterTitle 写入 chapterDisplay 的展示串「章节名 · 轮次」,与 syncWindowItems 的写入口径一致;
+ * 已有 chapterId 的项不动;旧计划没有 specJson(或该周没有该科单元)时原样返回,不因缺章节把调整打挂。
+ */
+function backfillSnapshotChapters(items: WindowSnapshotItem[], planRow: any): WindowSnapshotItem[] {
+  const spec = planRow?.specJson ? jsonObject(planRow.specJson) as unknown as PlanSpec | null : null
+  if (!spec || !Array.isArray(spec.stages)) return items
+  return items.map(item => {
+    if (item.chapterId) return item
+    const fields = chapterFieldsForPlanDate(spec, item.subject, item.planDate)
+    if (!fields.chapterId && !fields.chapterTitle) return item
+    const chapterKind = (item.chapterKind ?? fields.chapterKind ?? null) as 'learn' | 'practice' | 'review' | null
+    const mastered = item.mastered === true || fields.mastered === true
+    return {
+      ...item,
+      chapterId: fields.chapterId ?? null,
+      chapterKind,
+      mastered,
+      chapterTitle: item.chapterTitle ?? chapterDisplay(fields.chapterTitle ?? null, chapterKind, mastered),
+    }
+  })
 }
 
 function jsonList<T>(raw: unknown): T[] {
@@ -531,6 +596,12 @@ async function syncWindowItems(tx: PlanningDb, planId: number, windowFrom: strin
         locked: item.locked === true,
         slot: item.slot ?? null,
         startTime: item.startTime ?? null,
+        // 新增项把快照里的章节/节奏字段一并落库:chapterTitle 即展示串,原样写回 chapter 列
+        chapter: item.chapterTitle ?? null,
+        chapterId: item.chapterId ?? null,
+        chapterKind: item.chapterKind ?? null,
+        mastered: item.mastered === true,
+        cadence: item.cadence ?? null,
       })),
     })
   }
@@ -781,8 +852,12 @@ function applyMoves(before: WindowSnapshotItem[], moves: Array<{ item: Adjustabl
 /** after 快照里超过当天净空闲的日期(done/locked 也计入占用) */
 function overloadedDays(
   after: WindowSnapshotItem[], capacity: Map<string, number>, from: string, to: string,
+  options: { ignoreCadence?: boolean } = {},
 ): Array<{ date: string; load: number; capacity: number }> {
-  const loads = dayLoads(after)
+  // 复习节奏任务是固定项:任何引擎都不许挪动,校验「是否排得下」时把它们剔除,
+  // 否则没空日上的回炉/模考任务会让每一种方案都判失败
+  const items = options.ignoreCadence ? after.filter(item => item.cadence == null) : after
+  const loads = dayLoads(items)
   const result: Array<{ date: string; load: number; capacity: number }> = []
   for (const [day, load] of loads) {
     if (day < from || day > to) continue
@@ -804,10 +879,11 @@ function compressDaysToCapacity(
   let changed = false
   for (const day of new Set(days)) {
     const onDay = result.filter(item => item.planDate === day)
+    // 复习节奏任务与 done/locked 一样是固定占用:不压缩,但占用当天容量
     const fixed = onDay
-      .filter(item => item.status === 'done' || item.locked === true)
+      .filter(item => item.status === 'done' || item.locked === true || item.cadence != null)
       .reduce((sum, item) => sum + item.minutes, 0)
-    const movable = onDay.filter(item => item.status !== 'done' && item.locked !== true)
+    const movable = onDay.filter(item => item.status !== 'done' && item.locked !== true && item.cadence == null)
     if (movable.length === 0) continue
     const available = Math.max(0, (capacity.get(day) ?? 0) - fixed)
     const total = movable.reduce((sum, item) => sum + item.minutes, 0)
@@ -857,7 +933,8 @@ function shiftAdditionsToFit(
 function trimToTarget(
   before: WindowSnapshotItem[], targetMinutes: number, weakSubjects: string[], milestones: Map<string, string>,
 ): WindowSnapshotItem[] {
-  const open = before.filter(item => item.status !== 'done' && item.locked !== true)
+  // 复习节奏任务固定,不参与删减;删减量也不把它们的分钟算进目标
+  const open = before.filter(item => item.status !== 'done' && item.locked !== true && item.cadence == null)
   let total = open.reduce((sum, item) => sum + item.minutes, 0)
   if (total <= targetMinutes) return before
   const weak = new Set(weakSubjects)
@@ -994,6 +1071,14 @@ async function runAdjustL2Plan(ai: PlanningAi, args: {
   if (!ai.adjustL2) throw new ApiError(503, 'AI_NOT_CONFIGURED', '服务端还没有配置大模型,暂时无法重排计划')
   const days = datesBetween(args.from, args.to)
   if (days.length === 0) throw new ApiError(400, 'PLAN_CAPACITY_INSUFFICIENT', '调整窗口为空,没有可重排的日期')
+  // 复习节奏任务(回炉/模考/自测)固定:不进模型输入、从当天容量扣掉,展开后原样带回快照。
+  // 模型因此不可能把它们挪走/删掉,总量守恒也只按可重排项算。
+  const fixed = args.pending.filter(item => item.cadence)
+  const movable = args.pending.filter(item => !item.cadence)
+  const capacity = new Map(args.capacity)
+  for (const item of fixed) {
+    capacity.set(item.planDate, Math.max(0, (capacity.get(item.planDate) ?? 0) - item.minutes))
+  }
   const milestones: Array<{ subject: string; date: string; name: string }> = []
   for (const subject of args.brief.examSubjects) {
     if (subject.milestone && subject.milestoneDate) {
@@ -1001,28 +1086,36 @@ async function runAdjustL2Plan(ai: PlanningAi, args: {
     }
   }
   const ledger = buildLedger(
-    args.pending, args.capacity, days,
+    movable, capacity, days,
     args.brief.examSubjects.map(subject => subject.name),
     milestones,
   )
   const mode = args.mode ?? 'conserve'
   const run = (message: string) => ai.adjustL2!({
-    message, windowFrom: args.from, windowTo: args.to, ledger, pending: args.pending, mode,
+    message, windowFrom: args.from, windowTo: args.to, ledger, pending: movable, mode,
   }).then(tasks => normalizeL2Tasks(tasks, ledger))
 
   let tasks = await run(args.message)
-  let target = expandL2(tasks, args.from, args.pending)
+  let target = expandL2(tasks, args.from, movable)
   let verdict = validateL2(target, ledger, { mode, allowedDelta: args.allowedDelta, locked: args.locked })
   if (!verdict.ok) {
     // 回喂一次:把失败原因告诉模型,多数情况一次就能收敛
     tasks = await run(`${args.message}\n(上一次重排没通过:${verdict.reason};请修正后重新输出完整方案)`)
-    target = expandL2(tasks, args.from, args.pending)
+    target = expandL2(tasks, args.from, movable)
     verdict = validateL2(target, ledger, { mode, allowedDelta: args.allowedDelta, locked: args.locked })
   }
   if (!verdict.ok) {
     throw new ApiError(502, 'PLAN_GENERATION_FAILED', `重排方案没有通过校验:${verdict.reason}`)
   }
-  return target
+  // 固定项原样保留(日期/分钟/章节/节奏都不变),确认落库时更新路径不会碰它们
+  const fixedSnapshot: WindowSnapshotItem[] = fixed.map(item => ({
+    id: item.id, subject: item.subject, title: item.title, planDate: item.planDate,
+    minutes: item.minutes, status: 'pending', locked: item.locked === true,
+    chapterId: item.chapterId ?? null, chapterTitle: item.chapterTitle ?? null,
+    chapterKind: item.chapterKind ?? null, mastered: item.mastered === true,
+    cadence: item.cadence ?? null,
+  }))
+  return [...target, ...fixedSnapshot]
 }
 
 /** 从库里读出的档案行还原成 ProfileInput;档案不可用时返回 null —— 面谈没有档案也能进行 */
@@ -1136,6 +1229,7 @@ function assertGeneratedPlanValid(
   brief: PlanBrief | null,
   budget?: PlanBudget | null,
   allowShortfall = false,
+  checkpoint: string | null = null,
 ): void {
   const fail = (reason: string): never => {
     throw new ApiError(502, 'PLAN_GENERATION_FAILED', `计划生成结果不完整:${reason}`)
@@ -1153,6 +1247,12 @@ function assertGeneratedPlanValid(
     if (diffDays(stage.endDate, stage.startDate) < 0) fail(`阶段区间为负:${stage.name}`)
     const next = generated.stages[index + 1]
     if (next && diffDays(next.startDate, stage.endDate) !== 1) fail(`阶段之间有空隙或重叠:${stage.name}`)
+  }
+
+  // 法考双日期:客观题日必须是一段的结束日 —— 之后才是主观题冲刺,
+  // 缺了这个边界说明生成器没有按双日期切段,主观冲刺会挤进客观题复习阶段
+  if (checkpoint && !generated.stages.some(stage => dateOnly(stage.endDate) === checkpoint)) {
+    fail(`阶段没有在客观题日期 ${checkpoint} 结束(客观题当天不排任务,之后只安排主观题冲刺)`)
   }
 
   const perDay = new Map<string, number>()
@@ -1271,7 +1371,10 @@ export function createPlanningService(
     const brief = briefFromRow(row)
     const today = dayStart(new Date())
     const examDate = toDay(row.examDate)
-    const budget = buildPlanBudget(brief, today, examDate)
+    // 法考双日期:客观题当天不排任务,确认页的预算也必须扣掉这一天,
+    // 否则展示的可用容量会比生成器/落库闸真正能排的多出一整天的量
+    const checkpoint = row.targetType === '法考' && row.checkpointExamDate ? dateOnly(row.checkpointExamDate) : null
+    const budget = buildPlanBudget(brief, today, examDate, checkpoint ? { blockedDates: [checkpoint] } : {})
     // 口径确认页的章节选项：只在开关开启且该科有内容包时返回（响应字段，不写回 brief）
     const chapterOptions = planKbEnabled()
       ? Object.fromEntries(brief.examSubjects.flatMap(subject => {
@@ -1285,6 +1388,9 @@ export function createPlanningService(
       profile: {
         targetType: row.targetType,
         examDate: dateOnly(row.examDate),
+        // 客户端 BriefProfileDto 从这里读双日期;单日期档案为 null(键始终存在,契约稳定)
+        checkpointExamDate: row.checkpointExamDate ? dateOnly(row.checkpointExamDate) : null,
+        checkpointExamLabel: row.checkpointExamLabel ?? null,
         foundation: row.foundation ?? null,
         weakSubjects: jsonArray(row.weakSubjectsJson),
       },
@@ -1328,6 +1434,10 @@ export function createPlanningService(
       }
       // 每日时长已不再作为排计划依据,问卷也不再收;传了才写,避免把历史值清零
       if (parsed.dailyMinutes !== undefined) data.dailyMinutes = parsed.dailyMinutes
+      // 客观题日期/标签同理:老客户端载荷里没有这两个键 = 保留旧值,不能把已确认的客观题日清掉。
+      // checkpointExamDate 经 schema 已归一为 UTC 零点 Date;标签 trim 后空串按未填处理
+      if (parsed.checkpointExamDate !== undefined) data.checkpointExamDate = parsed.checkpointExamDate
+      if (parsed.checkpointExamLabel !== undefined) data.checkpointExamLabel = parsed.checkpointExamLabel || null
       // 空简报既不写也不覆盖:老客户端不带新字段时不会凭空多出一份空简报
       if (!briefIsEmpty(mergedBrief)) data.briefJson = JSON.stringify(mergedBrief)
       const row = await db.userProfile.upsert({
@@ -1435,6 +1545,18 @@ export function createPlanningService(
         db.planStage.findMany({ where: { planId }, orderBy: { sortOrder: 'asc' } }),
         db.planItem.findMany({ where: { planId }, orderBy: [{ planDate: 'asc' }, { sortOrder: 'asc' }] }),
       ])
+      // 法考双日期:草案预览的预算与逐日负荷必须和确认页/生成器同口径扣掉客观题日,
+      // 否则 overview 会展示出一整天的可用容量,紧档期下与真正能排的分钟数对不上。
+      // 只认计划行自己的 checkpoint(生成时已按目标类型清洗过),单日期计划不受影响
+      const checkpoint = row.targetType === '法考' && row.checkpointExamDate
+        ? dateOnly(row.checkpointExamDate)
+        : null
+      const budget = buildPlanBudget(
+        brief,
+        new Date(`${dateOnly(row.startDate)}T00:00:00.000Z`),
+        new Date(`${dateOnly(row.examDate)}T00:00:00.000Z`),
+        checkpoint ? { blockedDates: [checkpoint] } : {},
+      )
       return {
         planId,
         ...buildPlanOverview(
@@ -1448,6 +1570,8 @@ export function createPlanningService(
             subject: String(item.subject ?? ''), planDate: dateOnly(item.planDate),
             minutes: Number(item.minutes ?? 0), status: String(item.status ?? 'pending'),
           })),
+          budget,
+          checkpoint ? { blockedDates: [checkpoint] } : {},
         ),
       }
     },
@@ -1698,10 +1822,26 @@ export function createPlanningService(
       // 问卷/课表确认过的事实作为面谈底稿传下去:AI 不会再问一遍已经确认的科目与作息
       const knownBrief = profileRow ? briefFromRow(profileRow) : null
       const messages = Array.isArray(input.messages) ? (input.messages as InterviewInput['messages']) : []
+      // 目标感知:把目标类型/阶段原型/内容包估时/真实容量/双考试日期一并交给面谈。
+      // 否则考公/法考/专升本会被套上考研话术(专升本「英语」被追问英语一/二就是典型 bug)。
+      // 档案不可用时不给上下文:没有可信的科目/容量,分型段只会误导模型。
+      const goalContext = profile && knownBrief && profileRow
+        ? buildGoalContext({
+          targetType: profile.targetType,
+          brief: knownBrief,
+          examDate: toDay(profileRow.examDate),
+          // 客观题日:库里是 DateTime,GoalContext 要 YYYY-MM-DD;没填就是单日期。
+          // 双日期只在法考消费:切过目标类型(如法考→考研)的档案会残留旧的客观题日,
+          // 不能把这场不存在的考试塞进面谈提示,否则模型会按错误的双日期追问。
+          checkpoint: profile.targetType === '法考' && profileRow.checkpointExamDate
+            ? { date: dateOnly(profileRow.checkpointExamDate), label: profileRow.checkpointExamLabel ?? null }
+            : null,
+        })
+        : undefined
 
       let result: InterviewResult
       try {
-        result = await ai.interview({ messages, profile, force: input.force === true, brief: knownBrief })
+        result = await ai.interview({ messages, profile, force: input.force === true, brief: knownBrief, goalContext })
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         console.warn(`[planning] 备考面谈失败:${reason}`)
@@ -1956,6 +2096,9 @@ export function createPlanningService(
       plan: PublicPlan | null
       changedPlan?: boolean
       clarifyOptions?: Array<{ label: string; value: string }>
+      /** 路由建议(旧客户端忽略):结构性变化跳档案/口径页,L2 日程调整跳调整确认页;仅提示,服务端不自动写库 */
+      route?: AdjustRoute
+      routeReason?: string
     }> {
       const message = String(input?.message ?? '').trim()
       if (!message) throw new ApiError(400, 'INVALID_PARAMS', '请说一说发生了什么')
@@ -1977,6 +2120,10 @@ export function createPlanningService(
       const planStart = dateOnly(planRow.startDate)
       const examDate = dateOnly(planRow.examDate)
       const today = dayStart(new Date()).toISOString().slice(0, 10)
+      // 法考双日期:客观题当天任何调整都不得往里排任务,容量/预算与确认页同一口径扣掉这一天
+      const planCheckpoint = planRow.targetType === '法考' && planRow.checkpointExamDate
+        ? dateOnly(planRow.checkpointExamDate)
+        : null
       const allItems = await db.planItem.findMany({ where: { planId: planRow.id } })
       const unfinishedDates = [...new Set(allItems.filter(row => row.status !== 'done').map(row => dateOnly(row.planDate)))]
       const legacyEngine = env.planAdjustEngine === 'legacy'
@@ -1992,7 +2139,8 @@ export function createPlanningService(
       // 意图解析上下文:窗口内任务摘要 + 预算余量,模型据此消歧「数学那项」这类说法
       const subjects = [...new Set([...briefBefore.examSubjects.map(subject => subject.name),
         ...allItems.map(row => String(row.subject)).filter(Boolean)])]
-      const budgetBefore = buildPlanBudget(briefBefore, new Date(`${planStart}T00:00:00.000Z`), new Date(`${examDate}T00:00:00.000Z`))
+      const budgetBefore = buildPlanBudget(briefBefore, new Date(`${planStart}T00:00:00.000Z`), new Date(`${examDate}T00:00:00.000Z`),
+        planCheckpoint ? { blockedDates: [planCheckpoint] } : {})
       let intent: AdjustIntent
       try {
         intent = await ai.adjustIntent({
@@ -2000,6 +2148,8 @@ export function createPlanningService(
           windowItems: contextItems.slice(0, 60).map(row => ({
             planDate: dateOnly(row.planDate), subject: String(row.subject ?? ''),
             title: String(row.title ?? ''), minutes: Number(row.minutes ?? 0), locked: row.locked === true,
+            // 章节展示串与复习节奏标签:模型据此判断「那项」是回炉/模考/自测,不误当一个普通任务挪走
+            chapterTitle: row.chapter ?? null, cadence: row.cadence ?? null,
           })),
           budget: {
             targetMinutes: budgetBefore.targetMinutes,
@@ -2020,6 +2170,38 @@ export function createPlanningService(
       // 追问 / 闲聊:只回话,不产调整单
       if (intent.needClarify || intent.kind === 'chat') {
         return clarify(intent.needClarify ? (intent.clarifyQuestion || intent.summary) : intent.summary)
+      }
+
+      // 结构性变化(考试日期/长期作息/科目/章节掌握)只识别并返回路由:
+      // 这个接口绝不自动写档案,客户端跳到现有档案/口径页,保存后走 stale/重新生成的既有流程
+      if (intent.kind === 'change_exam_date') {
+        const nextDate = intent.examDateChange?.finalDate ?? intent.examDateChange?.checkpointDate
+        return {
+          adjustment: null,
+          reply: `这是考试日期变更${nextDate ? `(${nextDate})` : ''},需要去档案里改日期并重新生成计划。`,
+          plan: null, route: 'profile_setup', routeReason: 'exam_date',
+        }
+      }
+      if (intent.kind === 'change_availability') {
+        return {
+          adjustment: null,
+          reply: '这是长期作息变化,需要去档案里更新空闲时段,再重新生成计划。',
+          plan: null, route: 'profile_setup', routeReason: 'availability',
+        }
+      }
+      if (intent.kind === 'change_subjects') {
+        return {
+          adjustment: null,
+          reply: '科目或目标有变化,需要先去档案里更新科目,再重新生成计划。',
+          plan: null, route: 'profile_setup', routeReason: 'subjects',
+        }
+      }
+      if (intent.kind === 'change_mastered') {
+        return {
+          adjustment: null,
+          reply: '这是章节掌握情况的变化,需要去章节口径里确认已掌握,生成时会排成回顾。',
+          plan: null, route: 'brief_sheet', routeReason: 'mastered',
+        }
       }
 
       // 实际调整窗口:改目标(adjust_scope)保留 30 天;排日程默认 5 天,用户明确说范围时按他说。
@@ -2091,20 +2273,35 @@ export function createPlanningService(
         }
       }
 
+      // 法考客观题当天:日常安排清零。放在 unavailable/reduce_capacity 覆盖之后,
+      // 任何意图都不能把这一天加回来;L2 账本、弹性容量与预算因此都不会往这天排任务
+      if (planCheckpoint && capacity.has(planCheckpoint)) capacity.set(planCheckpoint, 0)
+
       const doneSnapshots = before.filter(item => item.status === 'done')
       const lockedSnapshots = before.filter(item => item.status !== 'done' && item.locked === true)
+      // 复习节奏任务(回炉/模考/自测)固定:既不进可重排集合,也算作当天的固定占用
+      const cadenceSnapshots = before.filter(item =>
+        item.status !== 'done' && item.locked !== true && item.cadence != null)
       // L1/L2 的容量是「可自由安排的剩余量」:先扣掉打卡与锁定占用
       const free = new Map(capacity)
       for (const item of [...doneSnapshots, ...lockedSnapshots]) {
         free.set(item.planDate, Math.max(0, (free.get(item.planDate) ?? 0) - item.minutes))
       }
+      // L1 直接拿容量表放置:再把固定的复习节奏占用扣一份;L2 内部会按 pending 里的 cadence 自行扣
+      const freeMovable = new Map(free)
+      for (const item of cadenceSnapshots) {
+        freeMovable.set(item.planDate, Math.max(0, (freeMovable.get(item.planDate) ?? 0) - item.minutes))
+      }
       const openRows = inWindow.filter(row => row.status !== 'done' && row.locked !== true)
       const open = openRows.map(row => toAdjustable(row))
+      // 可被 L1/弹性引擎挪动的项:复习节奏任务永远留在原地(重排后由快照原样带回)
+      const movable = open.filter(item => !item.cadence)
       const milestones = briefAfter.examSubjects
         .filter(subject => subject.milestoneDate && subject.milestoneMinutes > 0)
         .map(subject => ({ subject: subject.name, date: subject.milestoneDate }))
       const weakSubjects = jsonArray(profileRow?.weakSubjectsJson).map(String)
       const dailyCapFor = (day: string): number => {
+        if (planCheckpoint && day === planCheckpoint) return 0
         const base = dailyCapacity(briefAfter, day)
         const used = allItems
           .filter(row => dateOnly(row.planDate) === day)
@@ -2146,7 +2343,9 @@ export function createPlanningService(
         const windowTo = sorted[sorted.length - 1] ?? today
         const windowBefore = before.filter(item => item.planDate >= windowFrom && item.planDate <= windowTo)
         const tightened = options.map(option => {
-          const after = option.after.filter(item => item.planDate >= windowFrom && item.planDate <= windowTo)
+          // 新增/合并出的任务在收紧窗口前补章节:确认页的变动清单与落库口径保持一致
+          const after = backfillSnapshotChapters(
+            option.after.filter(item => item.planDate >= windowFrom && item.planDate <= windowTo), planRow)
           const notes = new Map(option.changes
             .filter(change => change.note)
             .map(change => [change.id, change.note!] as const))
@@ -2169,7 +2368,8 @@ export function createPlanningService(
           profileBefore: profileBeforeFor(tight.options),
           profileAfter: option.profileAfter,
         })
-        return { adjustment: serializeAdjustment(row), reply, plan: null }
+        // 日程类调整产出了调整单:路由到 L2 调整确认页(仅提示,旧客户端忽略)
+        return { adjustment: serializeAdjustment(row), reply, plan: null, route: 'l2' as const }
       }
       const finishMulti = async (options: AdjustmentOption[], reply: string) => {
         const tight = tightenOptions(options)
@@ -2181,7 +2381,7 @@ export function createPlanningService(
           profileBefore: profileBeforeFor(tight.options),
           profileAfter: options[0]?.profileAfter,
         })
-        return { adjustment: serializeAdjustment(row), reply, plan: null }
+        return { adjustment: serializeAdjustment(row), reply, plan: null, route: 'l2' as const }
       }
       /** 目标日超容量:弹性引擎按重要性缩当天任务;旧引擎保留按比例缩 */
       const shrinkOverloadedDays = (items: WindowSnapshotItem[], days: string[], excludeIds: Set<number> = new Set()): WindowSnapshotItem[] | null => {
@@ -2236,6 +2436,10 @@ export function createPlanningService(
           if (ref.targetDate < from || ref.targetDate > to || ref.targetDate >= examDate) {
             return clarify(`${ref.targetDate} 不在这次可调整的日期范围(${from} 至 ${to})内`)
           }
+          // 法考客观题当天不排任何任务:直接追问换一天,不产调整单
+          if (planCheckpoint && ref.targetDate === planCheckpoint) {
+            return clarify(`${ref.targetDate} 是客观题考试日,当天不安排任务;换一天再挪。`)
+          }
           const pool = inWindow.filter(row => row.status !== 'done' && !used.has(Number(row.id)))
           const one = resolveTaskRefs(pool, [ref], { unique: true })
           if (one.rows.length !== 1) {
@@ -2281,6 +2485,10 @@ export function createPlanningService(
           if (!Number.isFinite(task.minutes) || task.minutes < 5 || task.minutes > 480) return clarify('新增任务时长需在 5..480 分钟')
           if (task.date < from || task.date > to || task.date >= examDate) {
             return clarify(`${task.date} 不在这次可调整的日期范围(${from} 至 ${to})内`)
+          }
+          // 法考客观题当天不排任何任务:直接追问换一天,不产调整单
+          if (planCheckpoint && task.date === planCheckpoint) {
+            return clarify(`${task.date} 是客观题考试日,当天不安排任务;换一天再加。`)
           }
           additions.push({
             id: -(index + 1), subject: task.subject.trim(), title: task.title.trim().slice(0, 64),
@@ -2337,7 +2545,8 @@ export function createPlanningService(
 
       // 调整目标:即使只改档案也要产调整单;任务量超过新目标时先让模型重排,失败再确定性删减
       if (intent.kind === 'adjust_scope') {
-        const budgetAfter = buildPlanBudget(briefAfter, new Date(`${planStart}T00:00:00.000Z`), new Date(`${examDate}T00:00:00.000Z`))
+        const budgetAfter = buildPlanBudget(briefAfter, new Date(`${planStart}T00:00:00.000Z`), new Date(`${examDate}T00:00:00.000Z`),
+          planCheckpoint ? { blockedDates: [planCheckpoint] } : {})
         const remainingScheduled = allItems
           .filter(row => row.status !== 'done' && String(row.subject) !== REVIEW_SUBJECT)
           .reduce((sum, row) => sum + Number(row.minutes ?? 0), 0)
@@ -2376,7 +2585,8 @@ export function createPlanningService(
           ? shiftDate(today, MAX_ADJUST_DAYS - 1) : shiftDate(examDate, -1)
         const result = planElasticAdjustment({
           before, tiers, demands,
-          capacity: day => capacity.get(day) ?? dailyCapacity(briefAfter, day),
+          // 法考客观题当天恒为 0:弹性引擎不会把任务新增/挪动到这一天
+          capacity: day => (planCheckpoint && day === planCheckpoint ? 0 : capacity.get(day) ?? dailyCapacity(briefAfter, day)),
           today, windowTo: to, hardTo,
           autoExtend: !intent.horizonDays,
           milestones: milestoneMap,
@@ -2386,7 +2596,8 @@ export function createPlanningService(
           touchedDays: result.touchedDays.length, shrinkMinutes: result.shrinkMinutes,
           overflow: result.overflow.length, engine: 'elastic',
         }))
-        const residualOverload = overloadedDays(result.after, capacity, from, result.extendedTo)
+        // 复习节奏任务固定不动,校验「排不排得下」时剔除它们,否则没空日上的回炉任务会把所有方案判死
+        const residualOverload = overloadedDays(result.after, capacity, from, result.extendedTo, { ignoreCadence: true })
         // 没空时段随调整单一起持久化,确认落库时按时段重排(保护项也只改时间/日期,不缩分钟)
         const blockedRanges: Record<string, Array<{ start: number; end: number }>> = {}
         for (const windowDay of intent.windows) {
@@ -2410,7 +2621,8 @@ export function createPlanningService(
         // 确定性引擎溢出:让模型在同一个窗口里出「增量」,服务端硬校验后才采纳
         if (ai.adjustIncremental) {
           const days = datesBetween(today, result.extendedTo)
-          const incrementalCapacity = new Map(days.map(day => [day, capacity.get(day) ?? dailyCapacity(briefAfter, day)]))
+          const incrementalCapacity = new Map(days.map(day => [day,
+            planCheckpoint && day === planCheckpoint ? 0 : capacity.get(day) ?? dailyCapacity(briefAfter, day)]))
           const incrementalInput = {
             before, tiers, days, capacity: incrementalCapacity, milestones: milestoneMap, message,
           }
@@ -2438,7 +2650,7 @@ export function createPlanningService(
         // 模型也不可用:交给方案引擎(压缩/顺延/删减),不悄悄扩大重排范围
         const fallback = attachProfile(buildAdjustmentOptions(optionsInput), deferredProfileAfter)
         if (fallback.length === 0) {
-          noOptions(overloadedDays(before, capacity, from, to))
+          noOptions(overloadedDays(before, capacity, from, to, { ignoreCadence: true }))
           return clarify('没有找到可行的调整方式')
         }
         return finishMulti(fallback, fallback.length >= 2
@@ -2449,12 +2661,12 @@ export function createPlanningService(
       // 落后重排(旧引擎):用户明确要把落后/未完成任务整体重新排进后面的空档。
       // 与日期类不同——放置下限钳到今天(落后项必须前移),且不设 L1 影响天数上限(用户就是要整体重排)。
       if (legacyEngine && intent.kind === 'reschedule') {
-        const l1 = planL1Shuffle({ pending: open, capacity: free, windowFrom: today, windowTo: to, milestones })
+        const l1 = planL1Shuffle({ pending: movable, capacity: freeMovable, windowFrom: today, windowTo: to, milestones })
         if (l1.overflow.length === 0) {
           const after = applyMoves(before, l1.moves)
-          if (overloadedDays(after, capacity, today, to).length === 0) {
+          if (overloadedDays(after, capacity, today, to, { ignoreCadence: true }).length === 0) {
             const option = manualOption('manual', '重新排过',
-              `把 ${open.length} 项未完成任务从今天起重新排进空档`, 'L1', before, after, capacity, deferredProfileAfter)
+              `把 ${movable.length} 项未完成任务从今天起重新排进空档`, 'L1', before, after, capacity, deferredProfileAfter)
             if (!option) return clarify('任务本来就排得下,不用重排。')
             return finishSingle(option, '已把落后的任务重新排进后面的空档,确认后生效。')
           }
@@ -2462,7 +2674,7 @@ export function createPlanningService(
         // 从今天起仍塞不下:交给方案引擎(压缩/顺延/删减),窗口头同样钳到今天
         const options = attachProfile(buildAdjustmentOptions({ ...optionsInput, windowFrom: today }), deferredProfileAfter)
         if (options.length === 0) {
-          noOptions(overloadedDays(before, capacity, today, to))
+          noOptions(overloadedDays(before, capacity, today, to, { ignoreCadence: true }))
           return clarify('没有找到可行的重排方式')
         }
         return finishMulti(options, options.length >= 2
@@ -2471,11 +2683,11 @@ export function createPlanningService(
       }
 
       // 纯日期类(unavailable / reduce_capacity / change_commitment):先 L1 顺延
-      const l1 = planL1Shuffle({ pending: open, capacity: free, windowFrom: from, windowTo: to, milestones })
+      const l1 = planL1Shuffle({ pending: movable, capacity: freeMovable, windowFrom: from, windowTo: to, milestones })
       const l1Safe = l1.overflow.length === 0 && affectedDays(l1.moves) <= L1_MAX_AFFECTED_DAYS
       if (l1Safe) {
         const after = applyMoves(before, l1.moves)
-        const overload = overloadedDays(after, capacity, from, to)
+        const overload = overloadedDays(after, capacity, from, to, { ignoreCadence: true })
         if (overload.length === 0) {
           const option = manualOption('manual', '快速顺延',
             l1.moves.length > 0 ? `顺延 ${l1.moves.length} 项任务,其余不动` : (deferredProfileAfter ? '更新固定占用' : '当前安排不用挪动'),
@@ -2495,7 +2707,7 @@ export function createPlanningService(
       // L1 塞不下/影响过大:交给确定性方案引擎;L2 只在语义重排(adjust_scope)时使用
       const options = attachProfile(buildAdjustmentOptions(optionsInput), deferredProfileAfter)
       if (options.length === 0) {
-        noOptions(overloadedDays(before, capacity, from, to))
+        noOptions(overloadedDays(before, capacity, from, to, { ignoreCadence: true }))
         return clarify('没有找到可行的调整方式')
       }
       return finishMulti(options, options.length >= 2
@@ -2542,10 +2754,12 @@ export function createPlanningService(
       if (windowFingerprint(toSnapshot(inWindow), briefContextHash(briefBefore, examDate)) !== String(row.fingerprint)) {
         throw new ApiError(409, 'ADJUSTMENT_STALE', '计划在生成调整单之后又被改过,这张调整单已失效,请重新说一遍')
       }
+      // 新增/合并出的任务落库前再补一次章节(旧调整单没有章节字段时也在这里兜上)
+      const after = backfillSnapshotChapters(chosen.after, planRow)
       await db.planAdjustment.updateMany({
         where: { id: row.id, status: 'draft' },
         data: {
-          afterJson: JSON.stringify(chosen.after),
+          afterJson: JSON.stringify(after),
           selectedOption: chosen.id,
           tier: chosen.tier,
           profileAfterJson: chosen.profileAfter ?? null,
@@ -2592,8 +2806,10 @@ export function createPlanningService(
         const blockedRanges = selected?.blockedRanges && typeof selected.blockedRanges === 'object'
           ? selected.blockedRanges as Record<string, Array<{ start: number; end: number }>>
           : undefined
+        // 新增/合并出的任务落库前补章节:chapterTitle 是展示串,syncWindowItems 原样写进 chapter 列
         await syncWindowItems(tx, planRow.id, from, to,
-          jsonList<WindowSnapshotItem>(row.afterJson), stages, briefAfter, blockedRanges)
+          backfillSnapshotChapters(jsonList<WindowSnapshotItem>(row.afterJson), planRow),
+          stages, briefAfter, blockedRanges)
         if (row.profileAfterJson) {
           await tx.userProfile.update({
             where: { userGuid },
@@ -2723,23 +2939,51 @@ export function createPlanningService(
       const initialSnapshot = profileSnapshot(profileRow)
       const profile = serializeProfile(profileRow)
       const examDate = toDay(profileRow.examDate)
+      const targetType = profile.targetType
+      // 双日期只在法考消费:用户切换过目标类型时档案里可能残留旧的客观题日,
+      // 其他目标类型一律忽略(清理由客户端后续版本处理,不能因为脏字段拦生成)
+      const storedCheckpoint = targetType === '法考' && profile.checkpointExamDate
+        ? profile.checkpointExamDate
+        : null
 
       // 库里读出来的是宽松字符串,这里再过一遍 schema 收成 ProfileInput 的字面量联合类型。
       // 校验失败说明存进库的档案本身就不可用(日期过期等),交给路由层转成业务错误码。
       // dailyMinutes 已不再参与排计划,不再回传校验,避免历史/默认值把校验带崩。
+      // checkpoint 一并复核:旧客户端只改主观题日期时,客观题日可能已经晚于新考期或已经过期,
+      // 必须生成前拦住并给可修复的专门错误码,而不是带着自相矛盾的双日期排计划。
       const parsedProfile = profileInputSchema.safeParse({
-        targetType: profile.targetType,
+        targetType,
         examDate,
+        ...(storedCheckpoint ? {
+          checkpointExamDate: storedCheckpoint,
+          ...(profile.checkpointExamLabel ? { checkpointExamLabel: profile.checkpointExamLabel } : {}),
+        } : {}),
         studyWindows: profile.studyWindows,
         foundation: profile.foundation ?? '一般',
         weakSubjects: profile.weakSubjects,
       })
       if (!parsedProfile.success) {
+        // 主观题日期本身失效优先报(它是计划的硬终点);其次才是客观题日与考期不自洽
+        const examIssue = parsedProfile.error.issues
+          .find(issue => String(issue.path[0] ?? '') === 'examDate')
+        if (examIssue) throw new ApiError(400, 'INVALID_EXAM_DATE', examIssue.message)
+        const checkpointIssue = parsedProfile.error.issues
+          .find(issue => String(issue.path[0] ?? '') === 'checkpointExamDate')
+        if (checkpointIssue && storedCheckpoint) {
+          throw new ApiError(
+            400,
+            'INVALID_CHECKPOINT_DATE',
+            `客观题日期 ${storedCheckpoint} 已失效:${checkpointIssue.message}(主观题日期 ${profile.examDate})。请在备考档案中更新客观题日期后重新生成`,
+            { checkpointExamDate: storedCheckpoint, examDate: profile.examDate },
+          )
+        }
         const issue = parsedProfile.error.issues[0]
-        const field = String(issue?.path[0] ?? '')
-        if (field === 'examDate') throw new ApiError(400, 'INVALID_EXAM_DATE', issue.message)
         throw new ApiError(400, 'INVALID_PARAMS', issue?.message ?? '备考档案不完整,请重新填写')
       }
+      // 解析回 Date(UTC 零点)后统一转成 YYYY-MM-DD:下游 PlanSpec/生成器/提示词都用天数口径
+      const checkpoint = parsedProfile.data.checkpointExamDate instanceof Date
+        ? dateOnly(parsedProfile.data.checkpointExamDate)
+        : null
 
       if (!ai.configured()) {
         throw new ApiError(503, 'AI_NOT_CONFIGURED', 'AI 计划生成服务尚未配置,请稍后再试')
@@ -2775,9 +3019,14 @@ export function createPlanningService(
       requirePlanningFacts(brief, dayStart(new Date()), examDate)
       if (active && brief) requirePlanningFacts(remainingBrief, dayStart(new Date()), examDate, true)
 
-      // 预算:把逐科剩余任务钉成一份排得下的目标,生成/校验/概览共用同一份数字
+      // 预算:把逐科剩余任务钉成一份排得下的目标,生成/校验/概览共用同一份数字。
+      // 法考客观题当天编译器恒排 0 任务,容量前置校验必须把这一天扣掉:
+      // 否则紧档期会放行一份「看似够、实际差一天」的预算,重试 3 次后落到 502。
       const budget = remainingBrief
-        ? buildPlanBudget(remainingBrief, dayStart(new Date()), examDate, { allowShortfall })
+        ? buildPlanBudget(remainingBrief, dayStart(new Date()), examDate, {
+          allowShortfall,
+          ...(checkpoint ? { blockedDates: [checkpoint] } : {}),
+        })
         : null
       if (budget && budget.shortfallMinutes > 0 && !allowShortfall) {
         throw new ApiError(
@@ -2812,7 +3061,7 @@ export function createPlanningService(
             ...(lastFailure ? { repairHint: lastFailure.message } : {}),
             ...(onProgress ? { onProgress } : {}),
           })
-          assertGeneratedPlanValid(result.plan, examDate, brief, budget, allowShortfall)
+          assertGeneratedPlanValid(result.plan, examDate, brief, budget, allowShortfall, checkpoint)
           if (brief) {
             const allowed = new Set(brief.examSubjects.map(subject => subject.name))
             const invalid = result.plan.items.find(item => !allowed.has(item.subject))
@@ -2876,6 +3125,10 @@ export function createPlanningService(
             status: 'draft',
             startDate: generated.stages[0].startDate,
             examDate,
+            // 计划行留一份生成时的双日期(法考客观题),后续阶段拆分/展示不必回放档案历史;
+            // 非考点目标(切换类型后的残留字段)写 null,避免计划展示出不属于它的客观题日
+            checkpointExamDate: checkpoint ? profileRow.checkpointExamDate ?? null : null,
+            checkpointExamLabel: checkpoint ? profileRow.checkpointExamLabel ?? null : null,
             version,
             documentJson: document ? JSON.stringify(document) : null,
             // spec 是后续补生成文档、审计「为什么这样排」的唯一来源;旧客户端不受影响
@@ -2917,6 +3170,9 @@ export function createPlanningService(
             startTime: item.startTime ?? null,
             chapter: chapterDisplay(item.chapterTitle, item.chapterKind, item.mastered),
             chapterId: item.chapterId ?? null,
+            chapterKind: item.chapterKind ?? null,
+            mastered: item.mastered === true,
+            cadence: item.cadence ?? null,
           })),
         })
         return planRow

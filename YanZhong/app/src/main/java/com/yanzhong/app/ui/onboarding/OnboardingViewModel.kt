@@ -38,6 +38,8 @@ data class OnboardingUiState(
     val step: Int = 0,
     val targetType: String = TARGET_TYPES.first(),
     val examDate: String = "",
+    /** 法考的客观题日(可选);其他目标不用这个字段,保存时也不会发出去 */
+    val checkpointExamDate: String = "",
     val studyWindows: Set<String> = setOf("上午", "下午", "晚上"),
     val foundation: String = "一般",
     val weakSubjects: Set<String> = emptySet(),
@@ -308,6 +310,12 @@ private const val MAX_COMMITMENTS = 20
 /** 正式科目上限,和服务端 examSubjectsSchema 保持一致 */
 private const val MAX_EXAM_SUBJECTS = 12
 
+/** 法考客观题日在档案里的展示名:服务端只做透传,固定值由客户端给 */
+internal const val CHECKPOINT_EXAM_LABEL = "客观题"
+
+/** 只有法考填两次考试日期;它也是唯一会出现客观题日校验的目标类型 */
+internal const val CHECKPOINT_TARGET_TYPE = "法考"
+
 /** 服务端与 OCR 约定的单双周取值;其它一律退化成「每周都占」 */
 private val WEEK_PARITY_VALUES = setOf("odd", "even")
 
@@ -460,6 +468,8 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
                             profileSaved = p != null,
                             targetType = targetType,
                             examDate = p?.examDate?.takeIf { it.isNotBlank() } ?: s.examDate,
+                            // 法考的客观题日一并回填;旧档案/非双日期目标没有这个字段,保持现状
+                            checkpointExamDate = p?.checkpointExamDate?.takeIf { it.isNotBlank() } ?: s.checkpointExamDate,
                             studyWindows = p?.studyWindows?.toSet()?.takeIf { it.isNotEmpty() } ?: s.studyWindows,
                             foundation = p?.foundation?.takeIf { it in FOUNDATION_LEVELS } ?: s.foundation,
                             weakSubjects = (p?.weakSubjects?.toSet() ?: s.weakSubjects) intersect examSubjects,
@@ -554,7 +564,15 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
                 termWeekOneStart = s.termWeekOneStart,
                 // 走到这一步就已经把科目、空闲和占用逐条看过并确认了,面谈不用再复问同一批问题
                 availabilityConfirmed = true,
-                commitmentsConfirmed = true
+                commitmentsConfirmed = true,
+                // 只有法考才有客观题日;没填时两个键都不出现(服务端拒收 null,靠 EncodeDefault 保证)
+                checkpointExamDate = s.checkpointExamDate.trim()
+                    .takeIf { s.targetType == CHECKPOINT_TARGET_TYPE && it.isNotEmpty() },
+                checkpointExamLabel = if (s.targetType == CHECKPOINT_TARGET_TYPE && s.checkpointExamDate.isNotBlank()) {
+                    CHECKPOINT_EXAM_LABEL
+                } else {
+                    null
+                }
             )
             runCatching { ApiClient.api().putProfile(body) }.fold({ saved ->
                 // 档案落库即完成:计划由「AI 面谈 → 生成」这条独立的路去产生
@@ -627,6 +645,8 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
                 targetType = value,
                 // 只在日期还是"上一步的自动建议"或空着时才跟着换,已经手填过的日期不动
                 examDate = if (s.examDate.isBlank() || s.examDate == oldSuggestion) suggestedExamDate(value) else s.examDate,
+                // 客观题日只属于法考:换到别的目标就清掉,免得带着上一种考试的日期去面谈
+                checkpointExamDate = if (switched && value != CHECKPOINT_TARGET_TYPE) "" else s.checkpointExamDate,
                 subjectOptions = (subjectOptionsFor(value, localSubjectNames) + s.subjectOptions).distinct(),
                 kaoyanSubjects = kaoyan,
                 examSubjects = examSubjects,
@@ -641,6 +661,12 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
         // 只留数字和连字符,顺手把用户从系统日历粘过来的 "2026/12/19" 归一化
         val cleaned = value.replace('/', '-').filter { it.isDigit() || it == '-' }.take(10)
         _ui.update { it.copy(examDate = cleaned, message = "", messageIsError = false) }
+    }
+
+    /** 法考的客观题日;清洗规则与主观题日期一致,合法性交给 [validateCheckpointDate] */
+    fun setCheckpointExamDate(value: String) {
+        val cleaned = value.replace('/', '-').filter { it.isDigit() || it == '-' }.take(10)
+        _ui.update { it.copy(checkpointExamDate = cleaned, message = "", messageIsError = false) }
     }
 
     fun toggleStudyWindow(window: String) {
@@ -949,7 +975,8 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
         if (step >= 3) {
             if (s.availability.isEmpty()) return "七天里至少给一天加一段空闲时段,点那天的「+」就行"
         }
-        return validateExamDate(s.examDate)
+        validateExamDate(s.examDate)?.let { return it }
+        return validateCheckpointDate(s.targetType, s.examDate, s.checkpointExamDate)
     }
 
     private fun validateExamDate(raw: String): String? {
@@ -984,6 +1011,25 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun compressToBase64(uri: Uri): String? =
         compressImageToBase64(getApplication(), uri, TIMETABLE_MAX_SIDE, 82)
+}
+
+/**
+ * 法考客观题日的纯校验(供表单与单测)。
+ *
+ * 返回 null 表示通过。只有法考需要第二次考试日期,其余目标一律放行;
+ * 允许留空 —— 客观题日是可选信息,旧档案和只关心主观题的考生都不受影响。
+ * 填了就必须是一个真实日期,且晚于今天、早于主观题日 ——
+ * 与服务端 profileInputSchema 的 superRefine 同一套规则。
+ */
+internal fun validateCheckpointDate(targetType: String, examDate: String, checkpoint: String): String? {
+    if (targetType != CHECKPOINT_TARGET_TYPE || checkpoint.isBlank()) return null
+    val exam = runCatching { LocalDate.parse(examDate.trim()) }.getOrNull()
+        ?: return "主观题日期格式不正确"
+    val cp = runCatching { LocalDate.parse(checkpoint.trim()) }.getOrNull()
+        ?: return "客观题日期格式不正确"
+    if (!cp.isAfter(LocalDate.now())) return "客观题日期需要晚于今天"
+    if (!cp.isBefore(exam)) return "客观题日期必须早于主观题日期"
+    return null
 }
 
 /** 把落库的钟点窗口翻回编辑器列表;逐条原样还原(课表支持任意 HH:mm,不再丢弃预设之外的窗口) */

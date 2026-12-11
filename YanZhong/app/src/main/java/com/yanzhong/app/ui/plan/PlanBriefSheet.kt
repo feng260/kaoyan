@@ -37,6 +37,7 @@ import androidx.compose.ui.window.Dialog
 import com.yanzhong.app.data.remote.BriefSubjectPatch
 import com.yanzhong.app.data.remote.PlanBriefDto
 import com.yanzhong.app.data.remote.PlanBriefResp
+import com.yanzhong.app.ui.onboarding.CHECKPOINT_TARGET_TYPE
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppSheet
 import com.yanzhong.app.ui.theme.AppTextField
@@ -93,6 +94,19 @@ internal fun PlanBriefSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(12.dp))
+
+        // 只读考期:法考把两场考试都摆出来,考生确认口径时一眼看到计划排到哪天、客观题在哪天
+        val examProfile = resp.profile
+        val examLine = briefExamLine(
+            examProfile.targetType,
+            examProfile.examDate,
+            examProfile.checkpointExamDate,
+            examProfile.checkpointExamLabel
+        )
+        if (examLine != null) {
+            Text(examLine, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(10.dp))
+        }
 
         BudgetPreview(resp)
         Spacer(Modifier.height(16.dp))
@@ -301,6 +315,27 @@ internal fun PlanBriefSheet(
             }
         }
     }
+}
+
+/**
+ * 口径确认页的只读考期文案;主考试日为空时返回 null(不显示这一行)。
+ * 客观题场次只有法考才有:切过目标类型(如法考→考研)的档案会残留旧的客观题日
+ * (服务端按「省略保留」语义不清列),非目标类型这里必须忽略,否则会显示一场不存在的考试。
+ */
+internal fun briefExamLine(
+    targetType: String,
+    examDate: String,
+    checkpointExamDate: String?,
+    checkpointExamLabel: String?
+): String? {
+    val exam = examDate.trim().takeIf { it.isNotEmpty() } ?: return null
+    val checkpoint = checkpointExamDate
+        ?.takeIf { targetType.trim() == CHECKPOINT_TARGET_TYPE }
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: return "考试：$exam"
+    val label = checkpointExamLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "客观题"
+    return "考试：主观题 $exam / $label $checkpoint"
 }
 
 /** 预算预览:已确认 / AI 估算补充 / 目标 / 有效容量 / 缺口,让考生生成前就知道排不排得下 */

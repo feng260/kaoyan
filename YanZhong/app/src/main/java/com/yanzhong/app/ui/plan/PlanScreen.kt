@@ -444,7 +444,8 @@ private fun ServerPlanSummary(
                 ProgressLine(progress = plan.progress.doneItems.toFloat() / plan.progress.totalItems.coerceAtLeast(1))
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "全程 ${plan.progress.doneItems}/${plan.progress.totalItems} 项 · 考期 ${plan.examDate}",
+                    "全程 ${plan.progress.doneItems}/${plan.progress.totalItems} 项 · " +
+                        nextExamLine(plan.examDate, plan.checkpointExamDate, plan.checkpointExamLabel, today),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -689,6 +690,15 @@ private fun AgendaSlotHeader(slot: AgendaSlot) {
     }
 }
 
+/** 任务卡徽标:文案 + 是否强调(复习节奏是固定任务,用主色提示) */
+internal data class PlanItemBadgeSpec(val text: String, val emphasized: Boolean)
+
+/** 任务卡徽标组合:章节类型(学习/练习/复习/回顾)+ 复习节奏(回炉/模考/自测);旧计划/脏数据返回空 */
+internal fun planItemBadges(item: PlanItemDto): List<PlanItemBadgeSpec> = listOfNotNull(
+    chapterKindLabel(item.chapterKind, item.mastered)?.let { PlanItemBadgeSpec(it, emphasized = false) },
+    cadenceLabel(item.cadence)?.let { PlanItemBadgeSpec(it, emphasized = true) }
+)
+
 /** 单条计划:勾选与编辑拆成两个触达区,锁定的任务带锁图标 */
 @Composable
 private fun AgendaTaskRow(
@@ -699,6 +709,7 @@ private fun AgendaTaskRow(
 ) {
     val item = entry.item
     val done = item.status == "done"
+    val badges = planItemBadges(item)
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -738,14 +749,25 @@ private fun AgendaTaskRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            item.chapter?.let { chapter ->
-                Text(
-                    chapter,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (badges.isNotEmpty() || item.chapter != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    badges.forEach { badge ->
+                        PlanItemBadge(text = badge.text, emphasized = badge.emphasized, weakened = item.mastered)
+                    }
+                    item.chapter?.let { chapter ->
+                        Text(
+                            chapter,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -776,6 +798,25 @@ private fun AgendaTaskRow(
     }
 }
 
+/** 任务卡上的小徽标:类型走中性色(已掌握再弱化一档),复习节奏走主色提示「固定任务」 */
+@Composable
+private fun PlanItemBadge(text: String, emphasized: Boolean = false, weakened: Boolean = false) {
+    val container = if (emphasized) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.surfaceVariant
+    val content = when {
+        emphasized -> MaterialTheme.colorScheme.onPrimaryContainer
+        weakened -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(shape = RoundedCornerShape(6.dp), color = container, contentColor = content) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+    }
+}
+
 /** 阶段第几天 / 总天数:日期解析失败时退化为 today,保证概览永远有数字 */
 private fun stageDayInfo(stage: PlanStageDto?, today: LocalDate): Pair<Int, Int> {
     if (stage == null) return 0 to 0
@@ -784,6 +825,28 @@ private fun stageDayInfo(stage: PlanStageDto?, today: LocalDate): Pair<Int, Int>
     val total = (ChronoUnit.DAYS.between(start, end).toInt() + 1).coerceAtLeast(1)
     val day = (ChronoUnit.DAYS.between(start, today).toInt() + 1).coerceIn(1, total)
     return day to total
+}
+
+/**
+ * 概览卡「下一场」文案。
+ *
+ * 法考是双日期:客观题还没过时,考生真正要盯的是客观题那天;过了(或计划没有 checkpoint)
+ * 就是最终的主观题日。全程结束日始终保留在文案里,免得考生以为计划只排到客观题。
+ */
+internal fun nextExamLine(
+    examDate: String,
+    checkpointExamDate: String?,
+    checkpointExamLabel: String?,
+    today: LocalDate
+): String {
+    val finalDate = examDate.trim()
+    val checkpoint = checkpointExamDate?.trim()?.takeIf { it.isNotEmpty() }
+    val checkpointDay = checkpoint?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    if (checkpoint != null && checkpointDay != null && !today.isAfter(checkpointDay)) {
+        val label = checkpointExamLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "客观题"
+        return "下一场：$label $checkpoint · 全程到 $finalDate"
+    }
+    return "下一场：$finalDate"
 }
 
 /** 科目名 → 稳定配色(哈希取色,同科目恒同色) */

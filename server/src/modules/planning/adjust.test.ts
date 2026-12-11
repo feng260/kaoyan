@@ -96,6 +96,32 @@ test('diffSnapshots:moved/added/removed/updated 各归各位且排序稳定', ()
   assert.equal(removed.id, 3)
 })
 
+test('diffSnapshots:变动条目携带章节展示串与 cadence', () => {
+  const before = [
+    snap({ id: 1, planDate: '2026-09-29', minutes: 60, chapterTitle: '极限与连续 · 学习' }),
+    snap({ id: 2, planDate: '2026-09-29', minutes: 30, chapterTitle: '阅读理解 · 练习' }),
+    snap({ id: 3, planDate: '2026-09-30', minutes: 45, chapterTitle: '本周错题回炉 · 复习', cadence: 'weekly' }),
+  ]
+  const after = [
+    snap({ id: 1, planDate: '2026-09-30', minutes: 60, chapterTitle: '极限与连续 · 学习' }),
+    snap({ id: 2, planDate: '2026-09-29', minutes: 45, chapterTitle: '阅读理解 · 练习' }),
+    snap({ id: 0, planDate: '2026-09-30', minutes: 20, title: '新增', chapterTitle: '马原 · 学习', chapterKind: 'learn' }),
+  ]
+  const changes = diffSnapshots(before, after)
+  const moved = changes.find(change => change.kind === 'moved' && change.id === 1)!
+  assert.equal(moved.chapterTitle, '极限与连续 · 学习')
+  assert.equal(moved.cadence, null)
+  const updated = changes.find(change => change.kind === 'updated' && change.id === 2)!
+  assert.equal(updated.chapterTitle, '阅读理解 · 练习')
+  const added = changes.find(change => change.kind === 'added')!
+  assert.equal(added.chapterTitle, '马原 · 学习')
+  assert.equal(added.cadence, null)
+  const removed = changes.find(change => change.kind === 'removed')!
+  assert.equal(removed.id, 3)
+  assert.equal(removed.chapterTitle, '本周错题回炉 · 复习')
+  assert.equal(removed.cadence, 'weekly')
+})
+
 test('diffSnapshots:传入 notes 时每条变动带说明,未传时保持原样', () => {
   const before = [snap({ id: 1, planDate: '2026-11-10', minutes: 60 })]
   const after = [{ ...before[0], planDate: '2026-11-11', minutes: 45 }]

@@ -9,8 +9,22 @@ import { netAvailableMinutes, type PlanBrief } from './document'
 /** 调整档位:L1 = 只挪日期的小顺延;L2 = 允许增删改的重排 */
 export type AdjustmentTier = 'L1' | 'L2'
 
+/** 复习节奏:回炉(weekly)/模考(mock)/自测(selftest);旧计划为 null */
+export type AdjustmentCadence = 'weekly' | 'mock' | 'selftest'
+
+/**
+ * 调整快照里的章节归属。chapterTitle 直接携带库里的展示串「章节名 · 轮次」,
+ * 写回时原样入库,不再经 chapterDisplay 二次拼轮次。
+ */
+export interface AdjustmentChapter {
+  chapterId?: string | null
+  chapterTitle?: string | null
+  chapterKind?: 'learn' | 'practice' | 'review' | null
+  mastered?: boolean
+}
+
 /** 可以被算法挪动的窗口内待办项(排进算法前已剔除 done 与窗口外) */
-export interface AdjustableItem {
+export interface AdjustableItem extends AdjustmentChapter {
   id: number
   subject: string
   title: string
@@ -19,10 +33,11 @@ export interface AdjustableItem {
   priority: number
   sortOrder: number
   locked?: boolean
+  cadence?: AdjustmentCadence | null
 }
 
 /** 调整窗口快照:确认时用它做指纹比对,撤销时用它还原 */
-export interface WindowSnapshotItem {
+export interface WindowSnapshotItem extends AdjustmentChapter {
   id: number
   subject: string
   title: string
@@ -35,6 +50,7 @@ export interface WindowSnapshotItem {
   /** 方案引擎排序用;不入指纹、不影响同步内容 */
   priority?: number
   sortOrder?: number
+  cadence?: AdjustmentCadence | null
 }
 
 /** L1 的单条挪动:只改 planDate,其余字段原样保留 */
@@ -70,6 +86,10 @@ export interface AdjustmentChange {
   to?: { planDate: string; minutes: number; title: string }
   /** 可选说明(如「缩短 60→45 分钟（可让）」);旧客户端忽略 */
   note?: string
+  /** 章节展示串「章节名 · 轮次」;调整卡标签用,旧客户端忽略 */
+  chapterTitle?: string | null
+  /** 复习节奏;调整卡标签用,旧客户端忽略 */
+  cadence?: AdjustmentCadence | null
 }
 
 /** L1 的「影响天数」上限:被挪动任务涉及的 from∪to 日期数超过它就升级到 L2(默认 2 天,PLAN_L1_MAX_DAYS 可覆盖) */
@@ -162,20 +182,22 @@ export function diffSnapshots(
   for (const item of after) {
     const old = item.id > 0 ? beforeById.get(item.id) : undefined
     const note = noteOf(item.id)
+    // 章节展示串与复习节奏随变动下发,调整卡(Task 4)据此打标签;旧客户端忽略
+    const extra = { chapterTitle: item.chapterTitle ?? null, cadence: item.cadence ?? null }
     if (!old) {
       changes.push({ kind: 'added', id: item.id, subject: item.subject, title: item.title,
         to: { planDate: item.planDate, minutes: item.minutes, title: item.title },
-        ...(note ? { note } : {}) })
+        ...extra, ...(note ? { note } : {}) })
     } else if (old.planDate !== item.planDate) {
       changes.push({ kind: 'moved', id: item.id, subject: item.subject, title: item.title,
         from: { planDate: old.planDate, minutes: old.minutes, title: old.title },
         to: { planDate: item.planDate, minutes: item.minutes, title: item.title },
-        ...(note ? { note } : {}) })
+        ...extra, ...(note ? { note } : {}) })
     } else if (old.minutes !== item.minutes || old.title !== item.title || old.subject !== item.subject) {
       changes.push({ kind: 'updated', id: item.id, subject: item.subject, title: item.title,
         from: { planDate: old.planDate, minutes: old.minutes, title: old.title },
         to: { planDate: item.planDate, minutes: item.minutes, title: item.title },
-        ...(note ? { note } : {}) })
+        ...extra, ...(note ? { note } : {}) })
     }
   }
   for (const item of before) {
@@ -183,6 +205,7 @@ export function diffSnapshots(
       const note = noteOf(item.id)
       changes.push({ kind: 'removed', id: item.id, subject: item.subject, title: item.title,
         from: { planDate: item.planDate, minutes: item.minutes, title: item.title },
+        chapterTitle: item.chapterTitle ?? null, cadence: item.cadence ?? null,
         ...(note ? { note } : {}) })
     }
   }

@@ -23,6 +23,7 @@ import com.yanzhong.app.data.remote.PlanGenerationJobDto
 import com.yanzhong.app.data.remote.PlanJobErrorDto
 import com.yanzhong.app.data.remote.PlanJobProgressDto
 import com.yanzhong.app.data.remote.PlanOverviewDto
+import com.yanzhong.app.data.remote.ProfileDto
 import com.yanzhong.app.data.remote.SelectOptionReq
 import com.yanzhong.app.data.remote.SyncNotice
 import com.yanzhong.app.data.remote.TokenStore
@@ -60,8 +61,14 @@ data class InterviewUiState(
     val error: String? = null,
     val plan: PlanDto? = null,
     val activePlan: PlanDto? = null,
+    /** 服务端档案:顶部副标题据此显示目标类型与两个考试日期 */
+    val profile: ProfileDto? = null,
     val mode: InterviewMode = InterviewMode.BUILD,
     val adjustment: AdjustmentDto? = null,
+    /** 结构性变化的路由(l2/profile_setup/brief_sheet);null 或 l2 不显示路由卡 */
+    val route: String? = null,
+    /** 路由原因(exam_date/availability/subjects/mastered):决定卡片文案与按钮 */
+    val routeReason: String? = null,
     val activeCompared: Boolean = false,
     /** 异步生成的进度(0–100);null 表示还没开始或已结束 */
     val progress: Int? = null,
@@ -185,7 +192,9 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
             todayUsage = _ui.value.todayUsage,
             monthUsage = _ui.value.monthUsage,
             usageByFeature = _ui.value.usageByFeature,
-            todayQuota = _ui.value.todayQuota
+            todayQuota = _ui.value.todayQuota,
+            // 档案在会话开始时已读好;恢复会话时不必再拉一次,副标题继续显示目标与双日期
+            profile = fresh.profile ?: _ui.value.profile
         )
     }
 
@@ -210,6 +219,8 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
             val regenerate = profileJustSaved
             if (regenerate) session.clear()
             val profile = runCatching { ApiClient.api().getProfile() }.getOrNull()?.profile
+            // 副标题要显示目标类型与两个考期;档案不完整时也先记下,进 NEED_PROFILE 后照样能读到
+            _ui.update { it.copy(profile = profile) }
             if (profile?.isComplete != true) {
                 _ui.update { it.copy(phase = InterviewPhase.NEED_PROFILE) }
                 return@launch
@@ -723,6 +734,8 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
                 it.copy(messages = it.messages + InterviewMessageDto("assistant", resp.reply.orEmpty()),
                     adjustment = resp.adjustment ?: it.adjustment, sending = false,
                     clarifyOptions = resp.clarifyOptions.orEmpty(), lockedConflict = null,
+                    // 结构变化只带回 route:展示去档案/口径的卡片;l2 与旧服务端(null)都不显示
+                    route = resp.route, routeReason = resp.routeReason,
                     turnUsage = resp.usage)
             }
             persist()
@@ -792,6 +805,30 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 「重说一次」:只收起卡片;服务端的 draft 会被下一次 adjust 原地覆盖 */
     fun dismissAdjustmentCard() { _ui.update { it.copy(adjustment = null) } }
+
+    /** 路由卡「先不用」:只收起卡片,不改档案,也不触发生成 */
+    fun dismissRoute() { _ui.update { it.copy(route = null, routeReason = null) } }
+
+    /**
+     * 路由卡 brief_sheet 的「去确认章节掌握」:只打开现有口径面板(PlanBriefSheet),
+     * 不自动重新生成——勾选已掌握章节后由考生在面板里自行确认。
+     * 读取失败时保留路由卡,考生可再点一次。
+     */
+    fun openBriefSheetFromRoute() {
+        if (_ui.value.busy) return
+        viewModelScope.launch {
+            _ui.update { it.copy(briefLoading = true, error = null) }
+            val resp = runCatching { ApiClient.api().getPlanBrief() }.getOrNull()
+            _ui.update {
+                if (resp != null) {
+                    it.copy(briefLoading = false, briefResp = resp, showBriefSheet = true,
+                        route = null, routeReason = null, error = null)
+                } else {
+                    it.copy(briefLoading = false, error = "章节口径读取失败，请稍后再试")
+                }
+            }
+        }
+    }
 
     fun retry() {
         if (_ui.value.busy) return
@@ -894,4 +931,51 @@ internal fun horizonDaysFrom(examDate: String?, today: LocalDate = LocalDate.now
     val exam = examDate?.takeIf { it.isNotBlank() }
         ?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
     return ChronoUnit.DAYS.between(today, exam).toInt().takeIf { it > 0 }
+}
+
+/**
+ * 结构性变化的路由卡是否该出现:l2(已有重排单,聊天区有调整卡)与旧服务端(null)都不显示。
+ */
+internal fun shouldShowRouteCard(route: String?): Boolean = route != null && route != "l2"
+
+/**
+ * 路由 → 卡片主按钮文案;null 表示不展示按钮(未知路由/旧服务端)。
+ * 未知原因回落到「去档案修改」,保证 profile_setup 一定能点到入口。
+ */
+internal fun routeActionLabel(route: String?, reason: String?): String? = when (route) {
+    "profile_setup" -> when (reason) {
+        "exam_date" -> "去档案修改日期"
+        "availability" -> "去档案更新作息"
+        "subjects" -> "去档案更新科目"
+        else -> "去档案修改"
+    }
+    "brief_sheet" -> "去确认章节掌握"
+    else -> null
+}
+
+/**
+ * CHATTING 底部生成进度条的可见条件:生成任务在跑(或进度还在)就必须可见。
+ * 不能只看 done——ADJUST 会话的 done 永远为 false(=旧逻辑里进度条被藏起来),
+ * 从路由卡确认口径后发起的 8–30 分钟生成会只剩一个被禁用的输入框,看起来像卡死。
+ * DRAFT/SUCCESS 各自渲染,不受这一条影响。
+ */
+internal fun shouldShowChatGenerationStrip(
+    phase: InterviewPhase,
+    generating: Boolean,
+    progress: Int?
+): Boolean = phase == InterviewPhase.CHATTING && (generating || progress != null)
+
+/**
+ * 路由卡的说明文案:告诉考生为什么这一步不能在这里直接改;
+ * 与服务端 reply 互补,短一句,不重复整段对话。
+ */
+internal fun routeCardText(route: String?, reason: String?): String? = when (route) {
+    "profile_setup" -> when (reason) {
+        "exam_date" -> "考试日期变了，需要去档案改日期并重新生成计划。"
+        "availability" -> "长期作息变化请更新档案里的空闲时段。"
+        "subjects" -> "科目变化请先更新档案。"
+        else -> "这项变化要去档案里修改，再重新生成计划。"
+    }
+    "brief_sheet" -> "去确认已掌握章节，生成时会排成回顾。"
+    else -> null
 }

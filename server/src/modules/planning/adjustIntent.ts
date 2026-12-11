@@ -12,10 +12,24 @@ import type { PlanBrief } from './document'
  * unavailable=某几天完全没空 / reduce_capacity=几天可用时间变少 / change_commitment=每周固定占用变了
  * / move_task=挪某条任务 / add_task=加一条任务 / drop_task=删一条任务
  * / adjust_scope=调整科目剩余量或里程碑 / lock_task=锁定任务不再让 AI 动 / chat=闲聊或没说清
+ * / change_exam_date、change_availability、change_subjects、change_mastered=结构性变化:
+ *   服务端只识别并返回路由(去档案/口径页),绝不在这条链路上自动改写档案
  */
 export type AdjustIntentKind =
   | 'unavailable' | 'reduce_capacity' | 'change_commitment'
   | 'move_task' | 'add_task' | 'drop_task' | 'adjust_scope' | 'lock_task' | 'reschedule' | 'chat'
+  | 'change_exam_date' | 'change_availability' | 'change_subjects' | 'change_mastered'
+
+/** 结构性变化的路由建议:客户端据此跳转到现有档案/口径页;服务端不自动写库,旧客户端忽略 */
+export type AdjustRoute = 'l2' | 'profile_setup' | 'brief_sheet'
+
+/** change_exam_date:新考试日期;有客观题(法考)时 checkpointDate 必须早于 finalDate */
+export interface ExamDateChange {
+  /** 主观题(或单日期考试)的新考试日期 YYYY-MM-DD,必须是未来日期 */
+  finalDate?: string
+  /** 法考客观题的新考试日期 YYYY-MM-DD,必须是未来日期且早于 finalDate */
+  checkpointDate?: string
+}
 
 /** change_commitment:每周固定的新占用(与 brief.fixedCommitments 同构) */
 export interface AdjustCommitment {
@@ -89,6 +103,8 @@ export interface AdjustIntent {
   importance?: AdjustImportanceHint[]
   /** 用户明确说「这周/未来 N 天」时的总天数(含今天),已夹到 5..14 */
   horizonDays?: number
+  /** change_exam_date:新考试日期;给不出合法未来日期时由 needClarify 追问,不路由 */
+  examDateChange?: ExamDateChange
 }
 
 export interface AdjustIntentInput {
@@ -106,7 +122,17 @@ export interface AdjustIntentInput {
    */
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   /** 窗口内任务摘要:模型据它消歧「数学那项」指的是哪一条 */
-  windowItems?: Array<{ planDate: string; subject: string; title: string; minutes: number; locked?: boolean }>
+  windowItems?: Array<{
+    planDate: string
+    subject: string
+    title: string
+    minutes: number
+    locked?: boolean
+    /** 章节展示串「章节名 · 轮次」;旧计划为空 */
+    chapterTitle?: string | null
+    /** 复习节奏 weekly/mock/selftest(回炉/模考/自测),已固定 */
+    cadence?: string | null
+  }>
   /** 预算余量:scope 调整时模型能判断还剩多少没排 */
   budget?: { targetMinutes: number; scheduledMinutes: number }
 }
@@ -114,6 +140,7 @@ export interface AdjustIntentInput {
 const KINDS: AdjustIntentKind[] = [
   'unavailable', 'reduce_capacity', 'change_commitment',
   'move_task', 'add_task', 'drop_task', 'adjust_scope', 'lock_task', 'reschedule', 'chat',
+  'change_exam_date', 'change_availability', 'change_subjects', 'change_mastered',
 ]
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -147,7 +174,15 @@ export async function runAdjustIntent(input: AdjustIntentInput): Promise<AdjustI
   throw lastError
 }
 
-function buildSystemPrompt(): string {
+/** 复习节奏的中文标签:回炉/模考/自测;未知值原样返回(脏数据也让模型看得懂) */
+function cadenceLabel(cadence: string): string {
+  if (cadence === 'weekly') return '回炉'
+  if (cadence === 'mock') return '模考'
+  if (cadence === 'selftest') return '自测'
+  return cadence
+}
+
+export function buildSystemPrompt(): string {
   return [
     '你是备考计划助手「日拱」的行程调整分析师。',
     '用户会告诉你一件突发事情、想改的任务或想调整的目标。',
@@ -156,6 +191,11 @@ function buildSystemPrompt(): string {
     '- kind: "unavailable"(某几天完全没空) | "reduce_capacity"(某几天可用时间变少) | "change_commitment"(每周固定占用变了,如换课表)',
     '  | "move_task"(把某条任务挪到另一天) | "add_task"(新增一条任务) | "drop_task"(删掉某条任务)',
     '  | "adjust_scope"(调整科目剩余量/里程碑) | "lock_task"(以后别再动某科/某条) | "reschedule"(把落后/未完成的任务整体重新排进后面的空档) | "chat"(闲聊或信息不足)',
+    '  | "change_exam_date"(考试日期延期/提前/变更) | "change_availability"(长期作息变化)',
+    '  | "change_subjects"(加减科目/换目标) | "change_mastered"(某章已学完/已掌握)',
+    '- examDateChange: 仅 kind="change_exam_date" 时输出 {finalDate?, checkpointDate?},都是 YYYY-MM-DD 的未来日期;',
+    '  单日期考试只给 finalDate;法考双日期给 checkpointDate(客观题)+ finalDate(主观题),checkpointDate 必须早于 finalDate;',
+    '  只改其中一个日期时就只给有变化的那个字段。',
     '- days: 完全没空的日期数组,格式 YYYY-MM-DD,必须在给定窗口内',
     '- windows: 数组,每项 {day: "YYYY-MM-DD", minutes: 数字},minutes = 用户当天扣除没空时段后「还能学」的总分钟数,',
     '  按该日课表净空闲总分钟 − 没空时段与课表重叠的分钟估算(取 5 的倍数即可);',
@@ -181,8 +221,20 @@ function buildSystemPrompt(): string {
     '- 一次只允许一个意图。用户一句话里有多件事(如「明天没空,顺便把数学减一点」)时,先追问要处理哪一件。',
     '- 用户没说清日期时先追问,不要猜测。',
     '- 「明天」「后天」按给出的今天日期换算;所有日期必须在给定窗口内,超出就追问。',
+    '  唯一例外:change_exam_date 的考试日期不受调整窗口限制,可以晚于「最多可以调整到」的日期(考试延期本来就晚于窗口)。',
     '- 生病、临时有事按 unavailable;换课表、长期占用按 change_commitment。',
+    '- 考试延期/提前/改考试日期 → change_exam_date,输出 examDateChange.finalDate 或 checkpointDate(YYYY-MM-DD);',
+    '  考试日期不受调整窗口限制,可以晚于「最多可以调整到」的日期,不要因此追问;',
+    '  这是结构性变化,服务端只会提示用户去档案里改日期,不要同时输出 days/windows/tasks/scope。',
+    '- 长期作息变化(开学/放假/换班,不是某几天)→ change_availability;也不要塞 days/windows。',
+    '- 加减科目/换目标 → change_subjects;某章已学完/已掌握 → change_mastered;',
+    '  这两个同样是结构性变化,只识别,不要输出任务或日期修改。',
+    '- 只有未来几天没空/时间变少才是 unavailable/reduce_capacity;长期作息、考试日期、科目、章节掌握这些变化不要塞进日程调整。',
     '- 挪/删/锁任务时必须先从窗口任务清单里定位到唯一一条;匹配不到或多条匹配就追问,不要猜。',
+    '- 窗口任务清单里带 [回炉]/[模考]/[自测] 标记的是复习节奏任务,默认固定:用户没点名之前不要挪、不要删、不要改时长。',
+    '  只有用户明确说出那条复习任务(如「把本周错题回炉挪到周末」「删掉这次模考」)时才可以用 move_task/drop_task 指向它;',
+    '  用户只是笼统说「挪一下那些任务」「删掉几条」而清单里对得上的只有复习节奏任务时,先追问用户是不是要动这条复习节奏任务,不要猜。',
+    '  复习节奏任务被点名时,summary 里要注明这是回炉/模考/自测任务、需要用户确认后才会改动(它会走二次确认)。',
     '- add_task 缺日期或时长就追问;adjust_scope 缺目标值就追问。',
     '- 「别再动数学」「把今天那项锁住」按 lock_task。',
     '- 用户说「任务落后了/重新排一下/重排/把未来几天重新排/填满空档/重新分配」这类整体重排诉求时,按 reschedule:',
@@ -209,7 +261,8 @@ export function buildUserPrompt(input: AdjustIntentInput): string {
   }
   const lines = [
     `今天:${input.today}`,
-    `本次最多可以调整到:${input.windowTo}(只允许这个日期及之前,且不早于今天)`,
+    `本次最多可以调整到:${input.windowTo}(只允许这个日期及之前,且不早于今天;`
+      + '考试日期不受调整窗口限制,可以晚于「最多可以调整到」的日期)',
     `当前计划涉及的科目:${input.subjects.join('、') || '未知'}`,
     ...(briefLines.length > 0 ? ['', '各科概况:', ...briefLines] : []),
   ]
@@ -219,7 +272,13 @@ export function buildUserPrompt(input: AdjustIntentInput): string {
   if (input.windowItems?.length) {
     lines.push('', '窗口内任务(最多 60 条,用于定位「那项」):')
     for (const item of input.windowItems.slice(0, 60)) {
-      lines.push(`- ${item.planDate} | ${item.subject} | ${item.title} | ${item.minutes} 分钟${item.locked ? ' | 已锁定' : ''}`)
+      // 标记只追加在末尾:日期 | 科目 | 标题 | 分钟 | 已锁定 的定位口径保持原样
+      const tags = [
+        item.cadence ? `[${cadenceLabel(item.cadence)}]` : '',
+        item.chapterTitle ? `{${item.chapterTitle}}` : '',
+      ].filter(Boolean).join(' ')
+      lines.push(`- ${item.planDate} | ${item.subject} | ${item.title} | ${item.minutes} 分钟`
+        + `${item.locked ? ' | 已锁定' : ''}${tags ? ` | ${tags}` : ''}`)
     }
   }
   // 只带最近 6 条、每条截 200 字:意图解析不需要完整史,足够定位「对」指的是哪个问题即可
@@ -241,6 +300,30 @@ export function normalizeAdjustIntent(raw: any, input: AdjustIntentInput): Adjus
   let needClarify = raw?.needClarify === true
   let outOfRange = false
   const inWindow = (day: string) => day >= input.today && day <= input.windowTo
+
+  // 结构性变化的考试日期不适用「调整窗口」(新考试日期本来就在窗口外):只要求合法格式且在今天之后。
+  // 给不合法日期或客观题晚于主观题时不猜:清掉日期让下面降级为追问,绝不拿旧日期去路由。
+  const examDateChange: ExamDateChange = {}
+  let examDateInvalid = false
+  const validFutureDay = (day: string) => DAY_PATTERN.test(day) && day > input.today
+  if (raw?.examDateChange && typeof raw.examDateChange === 'object') {
+    const finalDate = text(raw.examDateChange.finalDate, 10)
+    const checkpointDate = text(raw.examDateChange.checkpointDate, 10)
+    if (finalDate) {
+      if (validFutureDay(finalDate)) examDateChange.finalDate = finalDate
+      else examDateInvalid = true
+    }
+    if (checkpointDate) {
+      if (validFutureDay(checkpointDate)) examDateChange.checkpointDate = checkpointDate
+      else examDateInvalid = true
+    }
+    if (examDateChange.finalDate && examDateChange.checkpointDate
+      && examDateChange.checkpointDate >= examDateChange.finalDate) {
+      examDateInvalid = true
+      delete examDateChange.finalDate
+      delete examDateChange.checkpointDate
+    }
+  }
 
   // 模型给出的日期必须落在调整窗口内(不早于今天、不晚于窗口末),越界一律丢弃
   const days = Array.isArray(raw?.days)
@@ -280,8 +363,13 @@ export function normalizeAdjustIntent(raw: any, input: AdjustIntentInput): Adjus
     }
   }
 
+  // change_exam_date 只看 examDateChange:tasks/newTasks 对这个 kind 没有语义,
+  // 模型偶尔仍会夹带(甚至窗口外)的任务——不能因此把有效的考试日期变更降级成追问。
+  // 其他 kind 的窗口检查保持原样(窗口外任务引用/新任务仍然先追问)。
+  const ignoreTaskPayload = kind === 'change_exam_date'
+
   const tasks: AdjustTaskRef[] = []
-  if (Array.isArray(raw?.tasks)) {
+  if (!ignoreTaskPayload && Array.isArray(raw?.tasks)) {
     for (const entry of raw.tasks) {
       const subject = text(entry?.subject, 32)
       if (!subject) continue
@@ -296,7 +384,7 @@ export function normalizeAdjustIntent(raw: any, input: AdjustIntentInput): Adjus
   }
 
   const newTasks: AdjustNewTask[] = []
-  if (Array.isArray(raw?.newTasks)) {
+  if (!ignoreTaskPayload && Array.isArray(raw?.newTasks)) {
     for (const entry of raw.newTasks) {
       const subject = text(entry?.subject, 32)
       const title = text(entry?.title, 64)
@@ -342,6 +430,7 @@ export function normalizeAdjustIntent(raw: any, input: AdjustIntentInput): Adjus
     if (target === 'drop_task') return '要删掉哪一条任务？'
     if (target === 'lock_task') return '要锁定哪一条任务或哪个科目？'
     if (target === 'adjust_scope') return '要把哪一科的目标调成多少？'
+    if (target === 'change_exam_date') return '新的考试日期是哪天？格式如 2027-10-27;法考客观题要早于主观题。'
     return '能再说具体一点吗？'
   }
   if (outOfRange) {
@@ -365,6 +454,11 @@ export function normalizeAdjustIntent(raw: any, input: AdjustIntentInput): Adjus
     if (finalKind === 'adjust_scope' && (scope.length === 0
       || !scope.some(item => item.remainingMinutes !== undefined || item.milestoneMinutes !== undefined
         || item.milestoneDate !== undefined || item.estimated !== undefined))) {
+      needClarify = true
+    }
+    if (finalKind === 'change_exam_date'
+      && (examDateInvalid || (!examDateChange.finalDate && !examDateChange.checkpointDate))) {
+      // 考试日期是结构性变化里唯一带数据的:日期缺失/不合法时先追问,绝不按旧日期路由
       needClarify = true
     }
   }
@@ -472,6 +566,8 @@ export function normalizeAdjustIntent(raw: any, input: AdjustIntentInput): Adjus
     clarifyOptions,
     ...(importance.length > 0 ? { importance } : {}),
     ...(horizonDays ? { horizonDays } : {}),
+    ...(finalKind === 'change_exam_date' && (examDateChange.finalDate || examDateChange.checkpointDate)
+      ? { examDateChange } : {}),
   }
 }
 
@@ -498,6 +594,10 @@ function defaultSummary(
   if (kind === 'lock_task') return '锁定指定任务,以后 AI 调整不再动它'
   if (kind === 'adjust_scope') return '按你说的调整科目目标和里程碑'
   if (kind === 'reschedule') return '把落后的任务从今天起重新排进空档'
+  if (kind === 'change_exam_date') return '考试日期变了,去档案改日期并重新生成计划'
+  if (kind === 'change_availability') return '长期作息有变化,去档案更新空闲时段'
+  if (kind === 'change_subjects') return '科目有变化,先去档案更新科目'
+  if (kind === 'change_mastered') return '有章节已学完,去口径里确认已掌握'
   return '聊聊近期的备考安排'
 }
 

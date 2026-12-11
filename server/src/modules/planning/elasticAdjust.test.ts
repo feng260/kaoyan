@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { planElasticAdjustment, rankImportance, type Tier } from './elasticAdjust'
+import { buildElasticDemands, planElasticAdjustment, rankImportance, type Tier } from './elasticAdjust'
 import type { WindowSnapshotItem } from './adjust'
 
 const item = (id: number, patch: Partial<WindowSnapshotItem> = {}): WindowSnapshotItem => ({
@@ -25,6 +25,66 @@ test('rankImportance: done/locked 固定,弱科与窗口内里程碑默认保护
   assert.equal(tiers.get(3), 'protect')
   assert.equal(tiers.get(4), 'protect')
   assert.equal(tiers.get(5), 'normal')
+})
+
+test('rankImportance: 复习节奏任务固定,用户明确可让/弱科都盖不掉', () => {
+  const tiers = rankImportance([
+    item(1, { subject: '英语', cadence: 'weekly' }),
+    item(2, { subject: '数学', cadence: 'mock' }),
+  ], {
+    hints: [{ subject: '数学', level: 'elastic' }],
+    weakSubjects: ['英语'], milestones: new Map(), windowTo: '2026-11-14',
+  })
+  assert.equal(tiers.get(1), 'fixed')
+  assert.equal(tiers.get(2), 'fixed')
+})
+
+test('buildElasticDemands: 固定 cadence 任务不进待动项,没空日也不搬它', () => {
+  const before = [
+    mk(1, '2026-11-10', 60, { cadence: 'weekly' }),
+    mk(2, '2026-11-10', 60),
+  ]
+  const tiers = new Map<number, Tier>(rankImportance(before, {
+    hints: [], weakSubjects: [], milestones: new Map(), windowTo: '2026-11-14',
+  }))
+  const demands = buildElasticDemands({
+    intent: {
+      kind: 'unavailable', days: ['2026-11-10'], windows: [], commitments: [],
+      tasks: [], newTasks: [], scope: [], clarifyOptions: [],
+      note: '', summary: '没空', needClarify: false, clarifyQuestion: '',
+    } as any,
+    items: before, capacity: new Map([['2026-11-10', 0]]), tiers,
+    today: '2026-11-10', windowTo: '2026-11-14',
+  })
+  assert.deepEqual(demands.map(demand => demand.id), [2])
+})
+
+test('弹性: cadence 任务留在没空日也不影响其它任务腾挪', () => {
+  const before = [
+    mk(1, '2026-11-10', 30, { cadence: 'weekly' }),
+    mk(2, '2026-11-10', 60),
+  ]
+  const tiers = new Map<number, Tier>(rankImportance(before, {
+    hints: [], weakSubjects: [], milestones: new Map(), windowTo: '2026-11-14',
+  }))
+  const demands = buildElasticDemands({
+    intent: {
+      kind: 'unavailable', days: ['2026-11-10'], windows: [], commitments: [],
+      tasks: [], newTasks: [], scope: [], clarifyOptions: [],
+      note: '', summary: '没空', needClarify: false, clarifyQuestion: '',
+    } as any,
+    items: before, capacity: new Map([['2026-11-10', 0]]), tiers,
+    today: '2026-11-10', windowTo: '2026-11-14',
+  })
+  const result = planElasticAdjustment({
+    before, tiers, demands,
+    capacity: capacityOf({ '2026-11-10': 0, '2026-11-11': 180, '2026-11-12': 180, '2026-11-13': 180, '2026-11-14': 180 }),
+    today: '2026-11-10', windowTo: '2026-11-14', hardTo: '2026-11-14', autoExtend: true, milestones: new Map(),
+  })
+  // 回炉任务日期/分钟原样;被波及的普通任务照常前移
+  assert.deepEqual(result.after.find(entry => entry.id === 1), before[0])
+  assert.equal(result.after.find(entry => entry.id === 2)!.planDate, '2026-11-11')
+  assert.equal(result.overflow.length, 0)
 })
 
 test('rankImportance: 用户明确可让覆盖默认保护,明确保护优先于明确可让', () => {

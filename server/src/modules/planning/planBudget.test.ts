@@ -69,6 +69,51 @@ test('确认任务超容量:默认报缺口,allowShortfall 后按容量缩放', 
   assert.equal(bestEffort.targetMinutes, 2000)
 })
 
+test('blockedDates: 封锁日(客观题当天)不产出容量,有效容量与缺口一起扣减', () => {
+  // 10 天 × 240 净空闲:默认有效容量 2000;封锁 1 天后容量少 240、有效容量少 200
+  const blocked = buildPlanBudget(brief(), start, exam, { blockedDates: ['2026-11-07'] })
+  assert.equal(blocked.capacityMinutes, 2400 - 240)
+  assert.equal(blocked.effectiveCapacityMinutes, 2000 - 200)
+  assert.equal(blocked.dayCap.get('2026-11-07'), 0)
+  assert.equal(blocked.dayCap.get('2026-11-06'), 200)
+  assert.equal(blocked.dayCap.size, 10)
+
+  // 紧档期:30 天 × 180 净空闲、确认任务恰好等于「含封锁日」的有效容量 4500。
+  // 旧口径 shortfall=0 会放行这份预算,但编译器在封锁日恒排 0 任务,
+  // 实际可编译上限只有 29 × 150 = 4350 → 欠 150 分钟、生成必然失败。
+  // 扣除封锁日之后 shortfall 必须报 150,把不可编译的预算挡在生成之前。
+  const tightBrief = brief({
+    examSubjects: [subject({ remainingMinutes: 4500, milestoneMinutes: 0, milestoneDate: '', milestone: '' })],
+    availability: [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ weekday, windows: [{ start: '19:00', end: '22:00' }] })),
+  })
+  const tightStart = new Date('2026-11-03T00:00:00.000Z')
+  const tightExam = new Date('2026-12-03T00:00:00.000Z')
+  // 不传 blockedDates 时口径完全不变(单日期计划/其他目标类型的旧行为)
+  const unblocked = buildPlanBudget(tightBrief, tightStart, tightExam)
+  assert.equal(unblocked.effectiveCapacityMinutes, 4500)
+  assert.equal(unblocked.shortfallMinutes, 0)
+  const tight = buildPlanBudget(tightBrief, tightStart, tightExam, { blockedDates: ['2026-11-20'] })
+  assert.equal(tight.dayCap.get('2026-11-20'), 0)
+  assert.equal(tight.effectiveCapacityMinutes, 4350)
+  assert.equal(tight.shortfallMinutes, 150)
+  assert.ok(tight.warnings.some(warning => warning.includes('150')))
+})
+
+test('buildPlanOverview: blockedDates 让封锁日的容量与日上限归零,旧调用不受影响', () => {
+  const plan = { title: '测试计划', version: 1, startDate: '2026-11-03', examDate: '2026-11-13', status: 'draft' }
+  const budget = buildPlanBudget(brief(), start, exam, { blockedDates: ['2026-11-07'] })
+  const overview = buildPlanOverview(plan, brief(), [], [], budget, { blockedDates: ['2026-11-07'] })
+  const blockedDay = overview.days.find(entry => entry.date === '2026-11-07')!
+  assert.equal(blockedDay.capacityMinutes, 0)
+  assert.equal(blockedDay.dayCapMinutes, 0)
+  assert.equal(overview.days.find(entry => entry.date === '2026-11-06')!.capacityMinutes, 240)
+  assert.equal(overview.budget.effectiveCapacityMinutes, 2000 - 200)
+  // 不传 blockedDates 时逐日容量保持旧口径(单日期计划/其他目标类型)
+  const legacy = buildPlanOverview(plan, brief(), [], [])
+  assert.equal(legacy.days.find(entry => entry.date === '2026-11-07')!.capacityMinutes, 240)
+  assert.equal(legacy.budget.effectiveCapacityMinutes, 2000)
+})
+
 test('briefHash 对展示字段不敏感,对排课事实敏感', () => {
   const base = briefHash(brief(), '2026-11-13')
   assert.equal(base, briefHash(brief({ summary: '换了一句画像', goals: ['新目标'], notes: ['备注'] }), '2026-11-13'))

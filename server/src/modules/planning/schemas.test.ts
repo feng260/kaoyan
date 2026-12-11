@@ -341,6 +341,50 @@ test('profileInputSchema: 锚点与 parity 传 null 都被拒(parity 连空串�
   }).success, false)
 })
 
+test('profileInputSchema: checkpointExamDate 必须早于 examDate(最终考试日)且晚于今天', () => {
+  // 双日期模型:examDate 始终是最终考试日(法考=主观题),checkpoint 是客观题日,只能是中间节点
+  const base = { ...validPayload(), targetType: '法考' }
+  assert.equal(profileInputSchema.safeParse({
+    ...base, checkpointExamDate: dayIso(30), checkpointExamLabel: '客观题',
+  }).success, true)
+  // 晚于/等于最终考试日:阶段边界会跑到计划终点之外,checkpoint 失去「中间节点」语义
+  assert.ok(hasErrorOn({ ...base, checkpointExamDate: dayIso(150) }, 'checkpointExamDate'))
+  assert.ok(hasErrorOn({ ...base, checkpointExamDate: dayIso(60) }, 'checkpointExamDate'))
+  // 今天或过去:客观题日同样必须留出准备时间
+  assert.ok(hasErrorOn({ ...base, checkpointExamDate: dayIso(0) }, 'checkpointExamDate'))
+  assert.ok(hasErrorOn({ ...base, checkpointExamDate: dayIso(-10) }, 'checkpointExamDate'))
+  // 格式不对的字面量也进不来
+  assert.ok(hasErrorOn({ ...base, checkpointExamDate: '明年九月' }, 'checkpointExamDate'))
+})
+
+test('profileInputSchema: checkpoint 可省略(老客户端),标签 trim 后封顶 16 字', () => {
+  const parsed = profileInputSchema.parse(validPayload())
+  assert.equal(parsed.checkpointExamDate, undefined)
+  assert.equal(parsed.checkpointExamLabel, undefined)
+
+  const trimmed = profileInputSchema.parse({
+    ...validPayload(), checkpointExamDate: dayIso(30), checkpointExamLabel: '  客观题  ',
+  })
+  assert.equal(trimmed.checkpointExamLabel, '客观题')
+  assert.ok(trimmed.checkpointExamDate instanceof Date)
+  assert.equal(trimmed.checkpointExamDate.getUTCHours(), 0)
+  assert.equal(trimmed.checkpointExamDate.toISOString().slice(0, 10), dayIso(30))
+
+  assert.equal(profileInputSchema.safeParse({
+    ...validPayload(), checkpointExamLabel: '客'.repeat(17),
+  }).success, false)
+})
+
+test('profileInputSchema: checkpointExamDate 二次校验幂等(路由层已转成 Date 也能通过)', () => {
+  // 与 examDate 同理:路由 parse 一次后 service 还要再 parse 一次,第二次拿到的是 Date
+  const once = profileInputSchema.parse({
+    ...validPayload(), checkpointExamDate: dayIso(30), checkpointExamLabel: '客观题',
+  })
+  const twice = profileInputSchema.parse(once)
+  assert.equal((twice.checkpointExamDate as Date).toISOString(), (once.checkpointExamDate as Date).toISOString())
+  assert.equal(twice.checkpointExamLabel, '客观题')
+})
+
 test('briefPatchSchema: 手工改口径时单双周标记不被剥离,非法值被挡下', () => {
   // 路由 schema 曾漏声明 weekParity —— Zod 默认剥掉未声明的键,接口看着 200,
   // 存进 briefJson 的占用却没有 parity,单双周课被当成每周都占

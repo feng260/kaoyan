@@ -159,6 +159,11 @@ const examSubjectsSchema = z.preprocess(
 export const profileInputSchema = z.object({
   targetType: z.enum(SUPPORTED_TARGET_TYPES).default('考研'),
   examDate: examDateSchema,
+  // 双考试日期(法考):examDate 始终是最终考试日(主观题),checkpoint 是客观题日。
+  // 走 examDateSchema 同一管线(格式/真实日期/晚于今天/三年上限 + Date 幂等预处理);
+  // 省略 = 老客户端没提供,写入层保留旧值,不能凭空清掉已确认的客观题日
+  checkpointExamDate: examDateSchema.optional(),
+  checkpointExamLabel: z.string().trim().max(16, '客观题标签最多 16 个字').optional(),
   // 每日容量以课表净空闲为准,问卷不再收「每天投入多少分钟」;字段保留以兼容旧数据,传了仍校验范围
   dailyMinutes: z
     .number()
@@ -191,6 +196,17 @@ export const profileInputSchema = z.object({
     .or(z.literal('')),
   availabilityConfirmed: z.boolean().default(false),
   commitmentsConfirmed: z.boolean().default(false),
+}).superRefine((value, ctx) => {
+  // checkpoint 必须严格早于最终考试日:客观题日之后还有主观题冲刺阶段,
+  // 相等或更晚会让「阶段在客观题日结束、之后只排主观题」的生成约束自相矛盾。
+  // zod v4 在字段级校验失败时仍会执行对象级检查、且失败字段保留原始入参,
+  // 所以先确认两边都已成功转成 Date,格式错误交给各自的字段级错误去报
+  const checkpoint = value.checkpointExamDate
+  const exam = value.examDate
+  if (!(checkpoint instanceof Date) || !(exam instanceof Date)) return
+  if (checkpoint.getTime() >= exam.getTime()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['checkpointExamDate'], message: '客观题日期必须早于主观题日期' })
+  }
 })
 
 export type ProfileInput = z.infer<typeof profileInputSchema>

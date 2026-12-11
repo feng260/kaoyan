@@ -84,6 +84,8 @@ export type GeneratedItem = {
   chapterTitle?: string
   chapterKind?: 'learn' | 'practice' | 'review'
   mastered?: boolean
+  /** 复习节奏任务：weekly 每周错题回炉 / mock 套卷 / selftest 阶段自测 */
+  cadence?: 'weekly' | 'mock' | 'selftest'
 }
 
 export type GeneratedPlan = {

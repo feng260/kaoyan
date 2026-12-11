@@ -67,6 +67,7 @@ import com.yanzhong.app.data.remote.PlanDto
 import com.yanzhong.app.data.remote.PlanItemDto
 import com.yanzhong.app.ui.ai.QuotaExhaustedDialog
 import com.yanzhong.app.ui.nav.Routes
+import com.yanzhong.app.ui.onboarding.CHECKPOINT_TARGET_TYPE
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.AppMotion
@@ -138,8 +139,12 @@ fun PlanInterviewScreen(
         SubPageHeader(
             title = if (fullscreen) "全屏预览 · DRAFT"
             else if (state.mode == InterviewMode.ADJUST) "AI 行程小助手" else "AI 备考面谈",
-            // 副标题说明「AI 在问什么/已经确认了什么」，避免只有光秃秃一个对话框
-            meta = if (!fullscreen && state.phase == InterviewPhase.CHATTING) chatterSubtitle(state) else null,
+            // 副标题说明「AI 按哪场考试在问/已经确认了什么」，避免只有光秃秃一个对话框
+            meta = if (!fullscreen && state.phase == InterviewPhase.CHATTING) {
+                listOfNotNull(interviewGoalLine(state), chatterSubtitle(state)).joinToString(" · ")
+            } else {
+                null
+            },
             onBack = { if (fullscreen) fullscreen = false else navController.popBackStack() },
             modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
@@ -212,6 +217,32 @@ fun PlanInterviewScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
+                // 结构性变化(考试日期/作息/科目/章节掌握):服务端不给调整单,只给 route——
+                // 这里只做入口卡,不自动写档案也不自动重新生成;l2 与旧服务端(null)不显示
+                val routeAction = routeActionLabel(state.route, state.routeReason)
+                if (shouldShowRouteCard(state.route) && routeAction != null) {
+                    RouteCard(
+                        briefSheet = state.route == "brief_sheet",
+                        body = routeCardText(state.route, state.routeReason).orEmpty(),
+                        actionLabel = routeAction,
+                        enabled = !state.busy,
+                        loading = state.briefLoading,
+                        onAction = {
+                            when (state.route) {
+                                // 档案页保存后走既有的「重新生成」入口,不在对话里偷写
+                                "profile_setup" -> {
+                                    vm.dismissRoute()
+                                    navController.navigate(Routes.planSetup())
+                                }
+                                // 只打开口径面板;勾完章节由考生自己确认是否重新生成
+                                "brief_sheet" -> vm.openBriefSheetFromRoute()
+                                else -> vm.dismissRoute()
+                            }
+                        },
+                        onDismiss = vm::dismissRoute,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    )
+                }
                 state.adjustment?.let { adjustment ->
                     AdjustmentCard(
                         summary = adjustment.summary ?: "已按你的情况算好新排法",
@@ -225,6 +256,8 @@ fun PlanInterviewScreen(
                         selecting = state.selectingOption,
                         onSelectOption = vm::selectOption,
                         onPreview = if (adjustment.tier == "L2") ({ adjustPreview = true }) else null,
+                        // 计划里只要有复习节奏任务就提示固定口径:这批变动没碰到也要说清楚
+                        showCadenceHint = state.activePlan?.items?.any { it.cadence != null } == true,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     )
                 }
@@ -258,24 +291,12 @@ fun PlanInterviewScreen(
                                     onClick = vm::requestGeneration,
                                     enabled = state.canGenerate
                                 )
-                                if (state.generating) {
-                                    val percent = state.progress
-                                    Spacer(Modifier.height(6.dp))
-                                    LinearProgressIndicator(
-                                        progress = { if (percent == null) 0f else percent / 100f },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    val elapsed = formatElapsed(state.elapsedSeconds)
-                                    val eta = state.etaMinutes?.let { "预计 ${it.first}–${it.last} 分钟" }
-                                        ?: "预计 8–30 分钟"
-                                    Text(
-                                        (percent?.let { "$it% · " } ?: "") +
-                                            "已用 $elapsed · $eta · 可先退出，回来还能继续看进度",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                }
+                            }
+                            // 生成进度不再挂在「面谈已完成」上:ADJUST 的 done 永远为 false,
+                            // 生成 8–30 分钟里也必须看得到进度与 ETA,而不是输入框无声冻结。
+                            if (shouldShowChatGenerationStrip(state.phase, state.generating, state.progress)) {
+                                Spacer(Modifier.height(8.dp))
+                                ChatGenerationStrip(state)
                             }
                             AiUsageFormat.statusLine(state.turnUsage, state.todayUsage)?.let { line ->
                                 Text(
@@ -401,6 +422,36 @@ private fun QuickAdjustmentsRow(onSend: (String) -> Unit) {
         items(QUICK_ADJUSTMENTS.size) { index ->
             OptionChip(text = QUICK_ADJUSTMENTS[index], onClick = { onSend(QUICK_ADJUSTMENTS[index]) })
         }
+    }
+}
+
+/**
+ * CHATTING 生成中的进度条:BUILD 跟在本来的「生成计划草稿」按钮下方,
+ * ADJUST(没有「面谈已完成」区块)直接出现在输入框上方。
+ * 内容沿用升级前 done 分支里的进度/ETA 展示;标题只在没有按钮可借文案时补一句。
+ */
+@Composable
+private fun ChatGenerationStrip(state: InterviewUiState) {
+    val percent = state.progress
+    Column(Modifier.fillMaxWidth()) {
+        if (!state.done) {
+            Text(state.progressMessage ?: "正在生成计划…",
+                style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+        }
+        LinearProgressIndicator(
+            progress = { if (percent == null) 0f else percent / 100f },
+            modifier = Modifier.fillMaxWidth()
+        )
+        val elapsed = formatElapsed(state.elapsedSeconds)
+        val eta = state.etaMinutes?.let { "预计 ${it.first}–${it.last} 分钟" } ?: "预计 8–30 分钟"
+        Text(
+            (percent?.let { "$it% · " } ?: "") +
+                "已用 $elapsed · $eta · 可先退出，回来还能继续看进度",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
 
@@ -539,6 +590,48 @@ private fun chatterSubtitle(state: InterviewUiState): String {
     val summary = state.brief?.summary?.trim().orEmpty()
     if (summary.isNotEmpty()) return "已确认：$summary"
     return "AI 会先补齐关键事实，再按你的空档排计划"
+}
+
+/**
+ * 面谈页顶部的目标行:目标类型 + 两个考试日期。
+ * 档案自带这一信息;面谈中途打开口径面板后还可从 brief 的档案摘要兜底,
+ * 让考生随时确认 AI 是按哪场考试在提问(法考=客观题 + 主观题两场)。
+ */
+private fun interviewGoalLine(state: InterviewUiState): String? {
+    val profile = state.profile
+    val briefProfile = state.briefResp?.profile
+    return goalLineText(
+        targetType = profile?.targetType?.takeIf { it.isNotBlank() }
+            ?: briefProfile?.targetType?.takeIf { it.isNotBlank() },
+        examDate = profile?.examDate?.takeIf { it.isNotBlank() }
+            ?: briefProfile?.examDate?.takeIf { it.isNotBlank() },
+        checkpointExamDate = profile?.checkpointExamDate?.takeIf { it.isNotBlank() }
+            ?: briefProfile?.checkpointExamDate?.takeIf { it.isNotBlank() },
+        checkpointExamLabel = profile?.checkpointExamLabel?.takeIf { it.isNotBlank() }
+            ?: briefProfile?.checkpointExamLabel?.takeIf { it.isNotBlank() }
+    )
+}
+
+/**
+ * 目标行文案;缺目标类型或主考试日时返回 null(不显示这一行)。
+ * 客观题场次只有法考才有:切过目标类型的档案可能残留旧的客观题日
+ * (服务端按「省略保留」语义不清列),非目标类型必须忽略,否则会显示「考研 · 客观题 …」。
+ */
+internal fun goalLineText(
+    targetType: String?,
+    examDate: String?,
+    checkpointExamDate: String?,
+    checkpointExamLabel: String?
+): String? {
+    val type = targetType?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val exam = examDate?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val checkpoint = checkpointExamDate
+        ?.takeIf { type == CHECKPOINT_TARGET_TYPE }
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: return "$type · 考试 $exam"
+    val label = checkpointExamLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "客观题"
+    return "$type · $label $checkpoint / 主观题 $exam"
 }
 
 /**
