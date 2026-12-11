@@ -5,7 +5,7 @@ import { generatePlanDocument } from './aiDocument'
 import { refineStageToWeeks } from './refineStage'
 import { KAOYAN_KNOWN_SUBJECT_NAMES, PLAN_STRUCTURE_EXEMPLAR } from './planExemplar'
 import { briefIsEmpty, briefToPrompt, documentMatchesSubjects, netAvailableMinutes, weekParityForDate, type PlanBrief, type PlanDocument } from './document'
-import { phaseOfStage, playbookPrompt } from './playbooks'
+import { phaseOfStage, playbookPrompt, stageArchetypes } from './playbooks'
 import {
   buildPlanSpec,
   compilePlanSpec,
@@ -294,6 +294,37 @@ function isoWeekday(d: Date): number {
 }
 
 /**
+ * 长周期骨架只有两段时,确定性补成三段。
+ *
+ * 两段结构（基础+冲刺）会让 phaseOfStage 把整个前半程都当 foundation:
+ * learn 单元提前耗尽、practice 与 review 在同一个冲刺段抢周预算,
+ * 表现为章节漂移、跨阶段溢出和最后一周堆任务（2026-12-11 v43 实测）。
+ * 用压缩三段原型重排,保证 learn/practice/review 各有阶段落点。
+ */
+export function ensureStageCoverage(stages: AiStage[], targetType: string, today: Date, exam: Date): AiStage[] {
+  const totalDays = diffDays(exam, today)
+  if (stages.length >= 3 || totalDays < 90) return stages
+  const archetypes = stageArchetypes(targetType, 179)
+  let cursor = today
+  const synthetic: AiStage[] = archetypes.map(archetype => {
+    const days = Math.max(1, Math.round(totalDays * archetype.ratio))
+    const start = cursor
+    const end = addDays(cursor, days - 1)
+    cursor = addDays(end, 1)
+    return {
+      name: archetype.name,
+      strategy: archetype.strategy,
+      milestones: archetype.milestones,
+      startDate: fmt(start),
+      endDate: fmt(end),
+      weeklySlots: [],
+    }
+  })
+  console.warn(`[planning] 骨架只给了 ${stages.length} 个阶段,长周期改用三段原型兜底`)
+  return synthetic
+}
+
+/**
  * 把模型骨架里的科目名对齐到考生确认过的科目名。
  *
  * 为什么需要:模型偶尔不照抄确认名单,写出「申论范文」「行政职业能力测验」这类变体,
@@ -497,7 +528,7 @@ export async function generateAiPlan(input: AiPlanningInput): Promise<{
   // 备考天数不足以容纳模型的全部阶段时(考试日期很近),只保留时间上最后的几段:
   // 临考时冲刺/模考的模板比基础段的更有用,也避免「每段至少 1 天」把计划推到考后。
   const usable = stages.slice(-Math.max(1, diffDays(exam, today)))
-  const ranges = layoutStages(usable, today, exam)
+  const ranges = layoutStages(ensureStageCoverage(usable, input.targetType, today, exam), today, exam)
   const confirmedSubjects = brief.examSubjects.map(subject => subject.name)
   const title = typeof parsed.title === 'string' && parsed.title.trim()
     ? parsed.title.trim().slice(0, 32)
