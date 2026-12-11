@@ -58,7 +58,7 @@ const generateSchema = z.object({
 }).optional()
 
 const interviewSchema = z.object({
-  // 整段对话历史由客户端携带;内容长度与角色在 aiCoach 里还会再收敛一次(裁到 24 条、每条 1000 字),
+  // 整段对话历史由客户端携带;内容长度与角色在 aiCoach 里还会再收敛一次(窗口 24 条、每条 1000 字),
   // 这里放宽上限只是为了别让考生多打几行字就吃一个 400。
   messages: z
     .array(
@@ -67,10 +67,29 @@ const interviewSchema = z.object({
         content: z.string().min(1).max(8000),
       }),
     )
-    .max(60)
+    // 面谈不设轮数上限:客户端正常只发未折叠窗口,200 是摘要反复失败时的安全上限
+    .max(200)
     .optional(),
+  // 已折叠的早期对话摘要;undefined(不带)= 旧客户端,不启用记忆
+  memory: z.string().max(2000).optional(),
+  // 上一轮响应的归一化简报 JSON(不透明字符串),下一轮带回来叠在档案底稿上
+  briefDraft: z.string().max(20000).optional(),
   // 用户主动点「直接开始生成」
   force: z.boolean().optional(),
+})
+
+/** 手动压缩:只折 messages 除最后 4 条外的部分,记忆面板「压缩早期对话」用 */
+const interviewCompressSchema = z.object({
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().min(1).max(8000),
+      }),
+    )
+    .max(200)
+    .optional(),
+  memory: z.string().max(2000).optional(),
 })
 
 /**
@@ -195,7 +214,8 @@ router.post('/plans/:id/confirm', requireAuth, apiLimit(), async ctx => {
 
 /**
  * 备考面谈:推进一轮对话。无状态,客户端每次把整段历史带上来。
- * 返回 { reply, options, done, brief }:done 为 true 时客户端显示「生成完整计划」。
+ * 返回 { reply, options, done, brief, briefDraft, memory?, foldedCount?, context? }:
+ * done 为 true 时客户端显示「生成完整计划」;记忆字段只在客户端带 memory 时返回。
  * 必须注册在 `/plans/:id` 之前。
  */
 router.post('/plans/interview', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {
@@ -206,7 +226,21 @@ router.post('/plans/interview', requireAuth, apiLimit(), aiAccessGate(), aiUsage
   const result = await planningService.interview(ctx.state.auth!.userGuid, {
     messages: parsed.data.messages ?? [],
     force: parsed.data.force === true,
+    memory: parsed.data.memory,
+    briefDraft: parsed.data.briefDraft,
   })
+  ctx.body = { ...result, usage: currentUsageSummary(), serverTime: Date.now() }
+})
+
+/**
+ * 手动压缩面谈记忆:把较早的对话折进摘要(保留最近 4 条)。
+ * 返回更新后的 memory/foldedCount/context,记忆面板据此刷新占用。
+ * 必须注册在 `/plans/interview` 之后、`/plans/:id` 之前(与面谈同理)。
+ */
+router.post('/plans/interview/compress', requireAuth, apiLimit(), aiAccessGate(), aiUsageMeter(), async ctx => {
+  const parsed = interviewCompressSchema.safeParse(ctx.request.body ?? {})
+  if (!parsed.success) throw new ApiError(400, 'INVALID_PARAMS', '压缩参数不合法')
+  const result = await planningService.compressInterview(ctx.state.auth!.userGuid, parsed.data)
   ctx.body = { ...result, usage: currentUsageSummary(), serverTime: Date.now() }
 })
 

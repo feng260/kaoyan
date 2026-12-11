@@ -6,6 +6,7 @@ import { emptyCheckup } from './checkup'
 import { dayStart, addDays, profileInputSchema } from './schemas'
 import { generateRulePlan as generateRulePlanRaw, type GeneratedPlan, type GeneratedStage } from './generator'
 import { normalizeBrief } from './document'
+import { compressInterviewMemory } from './aiCoach'
 import type { PlanBrief } from './document'
 import type { AiPlanningInput } from './aiGenerator'
 import type { GoalContext } from './goalContext'
@@ -380,8 +381,8 @@ async function seedActivePlan(
   })
 }
 
-/** 注入固定意图返回值的 service;intent 里的字段覆盖默认值 */
-function serviceWithAdjust(fake: ReturnType<typeof createFakeDb>, intent: Row) {
+/** 注入固定意图返回值的 service;intent 里的字段覆盖默认值,extraAi 可补其它 AI 桩 */
+function serviceWithAdjust(fake: ReturnType<typeof createFakeDb>, intent: Row, extraAi: Row = {}) {
   return createPlanningService(fake.db, {
     configured: () => true,
     generate: async input => ({ title: `${input.targetType}备考计划`, plan: generateRulePlan(input) }),
@@ -391,6 +392,7 @@ function serviceWithAdjust(fake: ReturnType<typeof createFakeDb>, intent: Row) {
       note: '', summary: '临时有事', needClarify: false, clarifyQuestion: '',
       ...intent,
     }),
+    ...extraAi,
   })
 }
 
@@ -498,11 +500,79 @@ test('upsertProfile: 老客户端省略 checkpoint 字段时保留已存的双�
   }) as any)
 
   // 旧客户端重填问卷:载荷里没有 checkpoint 键,不能把已确认的客观题日清掉
-  const updated = await service.upsertProfile(USER, validProfile({ examDate: dayIso(150) }) as any)
+  // (targetType 是双日期之前就有的字段,旧客户端照样会带;这里保持法考以免撞上读路径 gate)
+  const updated = await service.upsertProfile(USER, validProfile({ targetType: '法考', examDate: dayIso(150) }) as any)
 
   assert.equal(updated.examDate, dayIso(150))
   assert.equal(updated.checkpointExamDate, dayIso(90))
   assert.equal(updated.checkpointExamLabel, '客观题')
+  // 保留必须在库里落实,而不只是读回来的巧合
+  assert.equal((fake.state.profiles[0].checkpointExamDate as Date).toISOString(), `${dayIso(90)}T00:00:00.000Z`)
+  assert.equal(fake.state.profiles[0].checkpointExamLabel, '客观题')
+})
+
+test('upsertProfile: 空串清除客观题日期与标签', async () => {
+  const fake = createFakeDb()
+  const service = serviceWith(fake)
+  await service.upsertProfile(USER, validProfile({
+    targetType: '法考', checkpointExamDate: dayIso(90), checkpointExamLabel: '客观题',
+  }) as any)
+
+  const cleared = await service.upsertProfile(USER, validProfile({ targetType: '法考', checkpointExamDate: '' }) as any)
+
+  assert.equal(cleared.checkpointExamDate, null)
+  assert.equal(cleared.checkpointExamLabel, null)
+  // 落库也必须是 null:空串或旧值都不算清干净
+  assert.equal(fake.state.profiles[0].checkpointExamDate, null)
+  assert.equal(fake.state.profiles[0].checkpointExamLabel, null)
+})
+
+test('upsertProfile: 空串与标签同时下发时以清除为准(清空日期就不能留下孤立的标签)', async () => {
+  const fake = createFakeDb()
+  const service = serviceWith(fake)
+  await service.upsertProfile(USER, validProfile({
+    targetType: '法考', checkpointExamDate: dayIso(90), checkpointExamLabel: '客观题',
+  }) as any)
+
+  const cleared = await service.upsertProfile(USER, validProfile({
+    targetType: '法考', checkpointExamDate: '', checkpointExamLabel: '客观题',
+  }) as any)
+
+  assert.equal(cleared.checkpointExamDate, null)
+  assert.equal(cleared.checkpointExamLabel, null)
+})
+
+test('getProfile/getBrief: 非法考档案的残留 checkpoint 不下发', async () => {
+  const fake = createFakeDb()
+  const service = serviceWith(fake)
+  await service.upsertProfile(USER, validProfile({
+    targetType: '法考', checkpointExamDate: dayIso(90), checkpointExamLabel: '客观题',
+  }) as any)
+  // 模拟切回考研后库里的残留(绕开写入层直接改行):读路径必须按目标类型 gate
+  fake.state.profiles[0].targetType = '考研'
+
+  const profile = (await service.getProfile(USER))!
+  assert.equal(profile.targetType, '考研')
+  assert.equal(profile.checkpointExamDate, null)
+  assert.equal(profile.checkpointExamLabel, null)
+
+  const payload = await service.getBrief(USER)
+  assert.equal(payload.profile.checkpointExamDate, null)
+  assert.equal(payload.profile.checkpointExamLabel, null)
+})
+
+test('getActivePlan: 非法考计划行的残留 checkpoint 不下发', async () => {
+  const fake = createFakeDb()
+  await seedActivePlan(fake, USER, [{ day: 1, minutes: 60 }])
+  const planRow = fake.state.plans.find(row => row.id === 900)!
+  // 目标类型切换前生成的法考计划残留:考研计划不能展示不属于它的客观题日
+  planRow.checkpointExamDate = new Date(`${dayIso(60)}T00:00:00.000Z`)
+  planRow.checkpointExamLabel = '客观题'
+
+  const plan = (await serviceWith(fake).getActivePlan(USER))!
+  assert.equal(plan.targetType, '考研')
+  assert.equal(plan.checkpointExamDate, null)
+  assert.equal(plan.checkpointExamLabel, null)
 })
 
 test('getBrief: profile 段暴露 checkpoint 字段(客户端 BriefProfileDto 从这里读)', async () => {
@@ -753,6 +823,25 @@ test('双日期预算: 客观题日不进容量口径,紧档期不再放行编�
   })
   assert.equal(invoked, 0)
   assert.equal(fake.state.plans.length, 0)
+})
+
+test('双日期口径: 确认页每周平均不含客观题日', async () => {
+  const fake = createFakeDb()
+  const service = serviceWith(fake)
+  await service.upsertProfile(USER, validProfile({
+    targetType: '法考', examDate: dayIso(8), checkpointExamDate: dayIso(2), checkpointExamLabel: '客观题',
+  }) as any)
+  // 窗口 [今天, dayIso(8)) 恰好 8 天:客观题日所在星期在窗口内只出现这一次,
+  // 封锁日若仍参与平均,该星期会显示 180;正确口径应整天剔除 → 0
+  const brief = qualityBrief()
+  brief.examSubjects[0].milestoneDate = dayIso(5)
+  fake.state.profiles[0].briefJson = JSON.stringify(brief)
+
+  const payload = await service.getBrief(USER)
+  const checkpointWeekday = weekdayOf(dayIso(2))
+  assert.equal(payload.capacityByWeekday.find(day => day.weekday === checkpointWeekday)!.minutes, 0)
+  // 剔除只发生在客观题那一星期:其余星期仍是每天 180 分钟
+  assert.ok(payload.capacityByWeekday.filter(day => day.weekday !== checkpointWeekday).every(day => day.minutes === 180))
 })
 
 test('upsertProfile overwrites an existing profile for the same user only', async () => {
@@ -1445,6 +1534,200 @@ test('interview cannot finish on force or turn count without structured facts', 
   assert.equal(fake.state.profiles[0].briefJson, undefined)
 })
 
+test('interview: 合并 briefDraft 并回传 memory/foldedCount/briefDraft/context', async () => {
+  const fake = createFakeDb()
+  const ai = {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    interview: async (input: any) => {
+      assert.equal(input.brief.summary, '草案画像') // briefDraft 合并进 brief
+      assert.equal(input.memory, '旧摘要')
+      return {
+        reply: '继续', options: [], done: false, brief: input.brief,
+        memory: '新摘要', foldedCount: 4,
+        context: { usedTokens: 120, budgetTokens: 32768, percent: 0,
+          breakdown: { systemPrompt: 40, profile: 50, memory: 10, messages: 20 }, memoryChars: 3 },
+      }
+    },
+  }
+  const service = createPlanningService(fake.db, ai as any)
+  await service.upsertProfile(USER, validProfile() as any)
+  const result = await service.interview(USER, {
+    messages: [{ role: 'user', content: '嗯' }],
+    memory: '旧摘要',
+    briefDraft: JSON.stringify({ summary: '草案画像' }),
+  })
+  assert.equal(result.memory, '新摘要')
+  assert.equal(result.foldedCount, 4)
+  assert.equal(result.context?.usedTokens, 120)
+  assert.ok(result.briefDraft && JSON.parse(result.briefDraft).summary === '草案画像')
+})
+
+test('interview: 事实未齐的追问轮保留模型回复并透传记忆字段(R6)', async () => {
+  const fake = createFakeDb()
+  const service = createPlanningService(fake.db, {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    interview: async () => ({
+      reply: '你平时几点能坐下来复习?', options: ['晚上 7 点后', '早上 6 点'], done: false,
+      brief: { summary: '在职考生' },
+      memory: '考生在职', foldedCount: 3,
+      context: { usedTokens: 90, budgetTokens: 32768, percent: 0,
+        breakdown: { systemPrompt: 30, profile: 40, memory: 10, messages: 10 }, memoryChars: 4 },
+    }),
+  } as any)
+  await service.upsertProfile(USER, validProfile() as any)
+  const result = await service.interview(USER, { messages: [{ role: 'user', content: '嗯' }], memory: '旧' })
+  // 追问轮照旧保留模型自己的话与快捷选项
+  assert.equal(result.done, false)
+  assert.equal(result.reply, '你平时几点能坐下来复习?')
+  assert.deepEqual(result.options, ['晚上 7 点后', '早上 6 点'])
+  // 记忆游标必须前进,否则客户端每轮都把同一批消息重新折叠
+  assert.equal(result.memory, '考生在职')
+  assert.equal(result.foldedCount, 3)
+  assert.equal(result.context?.usedTokens, 90)
+  // 追问轮也带草案,客户端下一轮才能原样带回来;中途不落库
+  assert.ok(result.briefDraft && JSON.parse(result.briefDraft).summary === '在职考生')
+  assert.equal(fake.state.profiles[0].briefJson, undefined)
+})
+
+test('interview: 非法 briefDraft 按没带处理,不挡住面谈', async () => {
+  const fake = createFakeDb()
+  let seenBrief: any
+  const service = createPlanningService(fake.db, {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    interview: async (input: any) => {
+      seenBrief = input.brief
+      return { reply: '继续', options: [], done: false, brief: null }
+    },
+  } as any)
+  await service.upsertProfile(USER, validProfile() as any)
+  const result = await service.interview(USER, { messages: [], briefDraft: '{oops not json' })
+  assert.equal(result.done, false)
+  // 坏草案不能把档案底稿顶掉,更不能让整轮面谈 500
+  assert.equal(seenBrief?.summary, '')
+})
+
+test('interview: 档案缺失时走 needProfile 分支,不返回面谈记忆字段', async () => {
+  const fake = createFakeDb()
+  const service = createPlanningService(fake.db, {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    interview: async () => ({
+      reply: '继续', options: [], done: false, brief: null, memory: '摘要', foldedCount: 2,
+    }),
+  } as any)
+  const result = await service.interview(USER, { messages: [{ role: 'user', content: '嗯' }], memory: '旧' })
+  // needProfile 分支保持原样:没有档案就没有可信的面谈字段可回
+  assert.equal(result.needProfile, true)
+  assert.equal(result.brief, null)
+  assert.equal(result.memory, undefined)
+  assert.equal(result.foldedCount, undefined)
+  assert.equal(result.briefDraft, undefined)
+  assert.equal(result.context, undefined)
+})
+
+test('compressInterview: 透传消息/摘要/提示块,返回压缩与 context', async () => {
+  const fake = createFakeDb()
+  const ai = {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    compressInterview: async (input: any) => {
+      assert.equal(input.memory, '旧')
+      assert.equal(input.messages.length, 2)
+      assert.ok(input.promptParts.systemPrompt.length > 0)
+      return { memory: '新的', foldedCount: 2,
+        context: { usedTokens: 80, budgetTokens: 32768, percent: 0,
+          breakdown: { systemPrompt: 20, profile: 30, memory: 10, messages: 20 }, memoryChars: 2 } }
+    },
+  }
+  const service = createPlanningService(fake.db, ai as any)
+  await service.upsertProfile(USER, validProfile() as any)
+  const result = await service.compressInterview(USER, {
+    messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }],
+    memory: '旧',
+  })
+  assert.equal(result.memory, '新的')
+  assert.equal(result.foldedCount, 2)
+  assert.equal(result.context?.usedTokens, 80)
+})
+
+test('compressInterview: AI 未配置返回 503', async () => {
+  const fake = createFakeDb()
+  const service = createPlanningService(fake.db, { configured: () => false, generate: async () => { throw new Error('x') } } as any)
+  await assert.rejects(() => service.compressInterview(USER, { messages: [] }), (error: any) => error.code === 'AI_NOT_CONFIGURED')
+})
+
+// 手动压缩失败必须是 502(spec 5.9):200 + foldedCount=0 与「没有可折叠内容」无法区分,
+// 客户端就不会提示重试;同时压缩是无状态操作,失败不许动用户数据。
+test('compressInterview: 摘要失败映射成 502 INTERVIEW_COMPRESS_FAILED,不写用户数据', async () => {
+  const fake = createFakeDb()
+  const service = createPlanningService(fake.db, {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    compressInterview: async () => { throw new Error('model down') },
+  } as any)
+  await service.upsertProfile(USER, validProfile() as any)
+  const before = JSON.stringify(fake.state.profiles)
+  await assert.rejects(
+    () => service.compressInterview(USER, { messages: [{ role: 'user', content: 'a' }], memory: '旧' }),
+    (error: any) => error.code === 'INTERVIEW_COMPRESS_FAILED' && error.status === 502,
+  )
+  // 压缩不落库:档案、计划一行都不许动
+  assert.equal(JSON.stringify(fake.state.profiles), before)
+})
+
+test('compressInterview: aiCoach 严格路径失败回 502,不足 5 条仍返回 foldedCount=0', async () => {
+  const fake = createFakeDb()
+  const service = createPlanningService(fake.db, {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    // 走真实的 aiCoach 严格压缩:补全失败时必须抛,service 再映射成 502
+    compressInterview: (input: any) => compressInterviewMemory(input, (async () => { throw new Error('boom') }) as any),
+  } as any)
+  await service.upsertProfile(USER, validProfile() as any)
+  await assert.rejects(
+    () => service.compressInterview(USER, {
+      messages: Array.from({ length: 6 }, (_, i) => ({ role: 'user' as const, content: `第${i}条` })),
+      memory: '旧',
+    }),
+    (error: any) => error.code === 'INTERVIEW_COMPRESS_FAILED' && error.status === 502,
+  )
+  // 没有可折叠内容时不调模型、也不该报错:这才是真正的 foldedCount=0
+  const nothing = await service.compressInterview(USER, {
+    messages: Array.from({ length: 4 }, (_, i) => ({ role: 'user' as const, content: `第${i}条` })),
+    memory: '旧',
+  })
+  assert.equal(nothing.foldedCount, 0)
+  assert.equal(nothing.memory, '旧')
+})
+
+// 病态简报的 briefDraft 会超过路由层 20000 字上限:回传它客户端下一轮必定 400,
+// 宁可不带草案(客户端保留旧草案),也不能截断 JSON 把已确认事实弄丢。
+test('interview: briefDraft 超过 20000 字时省略,不让下一轮 400', async () => {
+  const fake = createFakeDb()
+  const huge = normalizeBrief({
+    summary: '在职考生',
+    examSubjects: Array.from({ length: 12 }, (_, i) => ({
+      name: `科目${i}`,
+      masteredChapters: Array.from({ length: 200 }, (_, j) => `chapter-${i}-${j}-${'x'.repeat(40)}`),
+    })),
+  })
+  assert.ok(JSON.stringify(huge).length > 20000) // 病态简报确实超过请求上限
+  const service = createPlanningService(fake.db, {
+    configured: () => true,
+    generate: async () => { throw new Error('not used') },
+    interview: async () => ({ reply: '继续', options: [], done: false, brief: huge }),
+  } as any)
+  await service.upsertProfile(USER, validProfile() as any)
+  const result = await service.interview(USER, { messages: [{ role: 'user', content: '嗯' }] })
+  assert.equal(result.briefDraft, undefined)
+  // 简报本体与回复照常回传,面谈不受影响
+  assert.equal(result.brief?.examSubjects.length, 12)
+  assert.equal(result.reply, '继续')
+})
+
 test('slim toggle response exposes only the toggled item and progress', () => {
   const plan = {
     items: [
@@ -1930,6 +2213,255 @@ test('adjust 结构性:长期作息/科目/章节掌握分别路由到档案或�
   }
 })
 
+test('adjust: 改科目目标只路由到口径页,不产调整单、不写 brief', async () => {
+  const fake = createFakeDb()
+  await seedActivePlan(fake, USER, [
+    { day: 0, minutes: 60, subject: '数学一', title: '高数' },
+    { day: 1, minutes: 60, subject: '数学一', title: '线代' },
+  ])
+  const before = JSON.stringify(fake.state.profiles[0]?.briefJson ?? null)
+  const service = serviceWithAdjust(fake, {
+    kind: 'adjust_scope', scope: [{ subject: '数学一', remainingMinutes: 100 }],
+  })
+  const result = await service.adjust(USER, { message: '数学目标降到 100 分钟' })
+  assert.equal(result.adjustment, null)
+  assert.equal(result.route, 'brief_sheet')
+  assert.equal(result.routeReason, 'scope')
+  assert.equal(fake.state.adjustments.length, 0)
+  assert.equal(JSON.stringify(fake.state.profiles[0]?.briefJson ?? null), before)
+})
+
+test('adjust: 每周固定占用只路由到档案页,不产调整单、不写 brief', async () => {
+  const fake = createFakeDb()
+  await seedActivePlan(fake, USER, [{ day: 0, minutes: 60, subject: '数学一', title: '高数' }])
+  const service = serviceWithAdjust(fake, {
+    kind: 'change_commitment',
+    commitments: [{ weekday: 3, start: '19:00', end: '21:00', label: '晚课' }],
+  })
+  const result = await service.adjust(USER, { message: '每周三晚上有课' })
+  assert.equal(result.adjustment, null)
+  assert.equal(result.route, 'profile_setup')
+  assert.equal(result.routeReason, 'commitment')
+  assert.equal(fake.state.adjustments.length, 0)
+})
+
+test('adjust: reduce_capacity 兜底方案不再产出 lower_target/profileAfter,确认不改 brief', async () => {
+  const fake = createFakeDb()
+  // 每天只有 60 分钟空闲(20:00-21:00):今天压了 2 条 30 分钟数学任务(科目里程碑在窗口内
+  // → 保护档,合计正好占满当天)和 7 条 60 分钟英语(普通档),明天被临时清零。
+  // 弹性引擎自动后延 3 天也塞不下 8 条任务 → 走方案卡兜底:spill 让保护留在今天、英语顺延,
+  // drop 只删英语、删完当天正好放得下(保护任务一条都不进变动)。保护溢出本身放不下时
+  // drop 判不可行,这里特意让保护合计 60 = 当天容量,保证兜底至少有可行方案。
+  // 无论落到哪条方案,都不再出现 lower_target,也不带 profileAfter。
+  const brief = normalizeBrief({
+    examSubjects: [{
+      name: '数学', progress: '一轮', scope: '高数', remainingMinutes: 400,
+      milestone: '强化', milestoneDate: dayIso(4), milestoneMinutes: 180,
+    }],
+    availability: [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ weekday, windows: [{ start: '20:00', end: '21:00' }] })),
+    fixedCommitments: [], availabilityConfirmed: true, commitmentsConfirmed: true,
+  })
+  await seedActivePlan(fake, USER, [
+    { day: 0, minutes: 30, subject: '数学', title: '高数1' },
+    { day: 0, minutes: 30, subject: '数学', title: '高数2' },
+    ...Array.from({ length: 7 }, (_, index) => (
+      { day: 0, minutes: 60, subject: '英语', title: `英语阅读${index + 1}` }
+    )),
+  ], { brief })
+  const briefBefore = String(fake.state.profiles[0].briefJson)
+  const service = serviceWithAdjust(fake, {
+    kind: 'reduce_capacity', windows: [{ day: dayIso(1), minutes: 0 }], summary: '这周时间少了很多',
+  })
+
+  const result = await service.adjust(USER, { message: '这周时间少了很多' })
+  assert.ok(result.adjustment)
+  const adjustmentId = result.adjustment.id
+  // 走的是方案引擎兜底,但 lower_target 已从引擎移除
+  assert.ok(result.adjustment.options === null
+    || result.adjustment.options.every(option => option.id !== 'lower_target'))
+
+  const draft = fake.state.adjustments.find(row => row.status === 'draft')!
+  // 新调整单永不携带档案快照:两列都是 null,optionsJson 里也不能留 lower_target/profileAfter
+  assert.equal(draft.profileBeforeJson, null)
+  assert.equal(draft.profileAfterJson, null)
+  const storedOptions = JSON.parse(String(draft.optionsJson)) as Row[]
+  assert.ok(storedOptions.length >= 1)
+  // 兜底给出的都是可行方案(压缩缩不动 → 只剩顺延与删减)
+  assert.deepEqual(storedOptions.map(option => option.id), ['spill', 'drop'])
+  for (const option of storedOptions) {
+    assert.notEqual(option.id, 'lower_target', 'lower_target 已从方案引擎移除')
+    assert.equal('profileAfter' in option, false, `${option.id} 仍然携带 profileAfter`)
+  }
+  // 保护档数学任务一条都不进方案:drop 只删英语,删完当天正好排得下
+  const drop = storedOptions.find(option => option.id === 'drop')!
+  assert.ok(drop, '应给出 drop 兜底方案')
+  assert.ok((drop.changes as Row[]).length > 0)
+  assert.ok((drop.changes as Row[]).every(change => change.subject === '英语'), '保护任务不应出现在方案变动里')
+  assert.deepEqual((drop.after as Row[]).map(item => item.id).sort(), [1000, 1001], 'drop 后保护任务原样留在当天')
+
+  // 切换方案:新调整单不得借这次选择把档案快照补进列里(旧调整单兼容路径除外)
+  await service.selectAdjustmentOption(USER, adjustmentId, 'drop')
+  assert.equal(draft.profileAfterJson, null)
+  assert.equal(draft.profileBeforeJson, null)
+
+  // 确认后调整照常生效,但档案 brief 一个字节都不变
+  await service.confirmAdjustment(USER, adjustmentId)
+  assert.equal(String(fake.state.profiles[0].briefJson), briefBefore)
+  assert.equal(fake.state.adjustments.find(row => Number(row.id) === adjustmentId)!.status, 'applied')
+})
+
+/** 兜底夹具的 brief:每天只有 20:00-21:00(60 分钟),数学里程碑落在窗口内 → 保护档 */
+const fallbackBrief = () => normalizeBrief({
+  examSubjects: [{
+    name: '数学', progress: '一轮', scope: '高数', remainingMinutes: 400,
+    milestone: '强化', milestoneDate: dayIso(4), milestoneMinutes: 180,
+  }],
+  availability: [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ weekday, windows: [{ start: '20:00', end: '21:00' }] })),
+  fixedCommitments: [], availabilityConfirmed: true, commitmentsConfirmed: true,
+})
+
+test('adjust 兜底:窗口外预读任务不列为变动,确认不删、撤销不碰', async () => {
+  const fake = createFakeDb()
+  // 与上一条兜底夹具相同,再加一条第 6 天(默认 5 天窗口之外)的预读任务:
+  // 方案引擎只读 from..to,顺延方案会把窗口盖到第 5..12 天,旧实现会把第 6 天这条
+  // 「方案里没有」的项标成 removed,确认时 syncWindowItems 直接把它删掉。
+  await seedActivePlan(fake, USER, [
+    { day: 0, minutes: 30, subject: '数学', title: '高数1' },
+    { day: 0, minutes: 30, subject: '数学', title: '高数2' },
+    ...Array.from({ length: 7 }, (_, index) => (
+      { day: 0, minutes: 60, subject: '英语', title: `英语阅读${index + 1}` }
+    )),
+    { day: 6, minutes: 60, subject: '英语', title: '第六天预读' },
+  ], { brief: fallbackBrief() })
+  const service = serviceWithAdjust(fake, {
+    kind: 'reduce_capacity', windows: [{ day: dayIso(1), minutes: 0 }], summary: '这周时间少了很多',
+  })
+
+  const result = await service.adjust(USER, { message: '这周时间少了很多' })
+  assert.ok(result.adjustment)
+  const draft = fake.state.adjustments.find(row => row.status === 'draft')!
+  const storedOptions = JSON.parse(String(draft.optionsJson)) as Row[]
+  assert.ok(storedOptions.length >= 2, '应走多方案兜底')
+  for (const option of storedOptions) {
+    const changes = option.changes as Row[]
+    assert.ok(changes.every(change => change.id !== 1009), `${option.id} 不应把窗口外任务列为变动`)
+    assert.ok(changes.every(change =>
+      change.from?.planDate !== dayIso(6) && change.to?.planDate !== dayIso(6)),
+    `${option.id} 的变动不应牵扯第 6 天`)
+    // 预读项原样留在方案快照里(保留而非删除):确认落库时不会因为「目标快照里没有」被清掉
+    assert.ok((option.after as Row[]).some(item => item.id === 1009), `${option.id} 应原样保留窗口外任务`)
+  }
+
+  // 选 drop 确认:第 6 天预读任务必须保留(修复前会被当作 removed 删掉)
+  await service.selectAdjustmentOption(USER, result.adjustment.id, 'drop')
+  await service.confirmAdjustment(USER, result.adjustment.id)
+  const kept = fake.state.items.find(row => Number(row.id) === 1009)
+  assert.ok(kept, '确认后第 6 天预读任务应保留')
+  assert.equal(dayOnlyRow(kept!.planDate), dayIso(6))
+
+  // 撤销同样不能碰它
+  const undone = await service.undoAdjustment(USER, result.adjustment.id)
+  assert.ok(undone.items.some(item => item.id === 1009), '撤销后第 6 天预读任务仍在')
+})
+
+test('adjust 保护任务超容量:报容量不足而不是锁定冲突', async () => {
+  // 当天只有一条 120 分钟的新学章节(保护档),是每天 60 分钟净空闲的两倍:
+  // 压缩不缩保护、顺延没有一天放得下、删减永不删保护 → 方案卡为空。
+  // 此时没有任何 done/locked/复习节奏占用,提示应是「容量不够」而不是「先解锁」。
+  const fake = createFakeDb()
+  await seedActivePlan(fake, USER, [
+    { day: 0, minutes: 120, subject: '数学', title: '新课', chapterKind: 'learn' },
+  ], { brief: fallbackBrief() })
+  const service = serviceWithAdjust(fake, {
+    kind: 'reduce_capacity', windows: [{ day: dayIso(2), minutes: 0 }], summary: '这周时间少了很多',
+  })
+  await assert.rejects(
+    () => service.adjust(USER, { message: '这周时间少了很多' }),
+    (error: any) => {
+      assert.equal(error.code, 'PLAN_CAPACITY_INSUFFICIENT')
+      assert.match(String(error.message), /重要|保护/)
+      assert.match(String(error.message), /顺延|删减|重新排方案/)
+      return true
+    },
+  )
+
+  // 对照:同样放不下,但当天有锁定占用时仍报锁定冲突(先解锁才是真正的出路)
+  const lockedFake = createFakeDb()
+  await seedActivePlan(lockedFake, USER, [
+    { day: 0, minutes: 120, subject: '数学', title: '新课', chapterKind: 'learn' },
+    { day: 0, minutes: 30, subject: '数学', title: '锁定真题', locked: true },
+  ], { brief: fallbackBrief() })
+  const lockedService = serviceWithAdjust(lockedFake, {
+    kind: 'reduce_capacity', windows: [{ day: dayIso(2), minutes: 0 }], summary: '这周时间少了很多',
+  })
+  await assert.rejects(
+    () => lockedService.adjust(USER, { message: '这周时间少了很多' }),
+    (error: any) => error.code === 'LOCKED_ITEMS_CONFLICT',
+  )
+})
+
+test('adjust 旧调整单兼容:confirm 写回档案 brief,undo 还原', async () => {
+  const fake = createFakeDb()
+  await seedActivePlan(fake, USER, [{ day: 1, minutes: 120 }])
+  const service = serviceWithAdjust(fake, { kind: 'unavailable', days: [dayIso(1)], summary: '明天没空' })
+  const result = await service.adjust(USER, { message: '明天有事' })
+  assert.ok(result.adjustment)
+  const row = fake.state.adjustments.find(item => Number(item.id) === result.adjustment!.id)!
+  // 模拟 Task 1 之前生成的旧调整单:两列档案快照非空,确认/撤销走「延迟写档案」兼容路径
+  const briefBefore = JSON.parse(String(fake.state.profiles[0].briefJson)) as Row
+  const briefAfter = normalizeBrief({
+    ...briefBefore,
+    fixedCommitments: [{ weekday: weekdayOf(dayIso(2)), start: '19:00', end: '20:00', label: '实习' }],
+  })
+  row.profileBeforeJson = JSON.stringify(briefBefore)
+  row.profileAfterJson = JSON.stringify(briefAfter)
+
+  await service.confirmAdjustment(USER, result.adjustment.id)
+  assert.deepEqual(JSON.parse(String(fake.state.profiles[0].briefJson)), JSON.parse(JSON.stringify(briefAfter)))
+
+  await service.undoAdjustment(USER, result.adjustment.id)
+  assert.deepEqual(JSON.parse(String(fake.state.profiles[0].briefJson)), briefBefore)
+})
+
+test('adjust 弹性:可让任务让位被删除 → 确认删除,撤销还原', async () => {
+  const fake = createFakeDb()
+  const brief = normalizeBrief({
+    examSubjects: [{
+      name: '数学', progress: '一轮', scope: '高数', remainingMinutes: 400,
+      milestone: '', milestoneDate: '', milestoneMinutes: 0,
+    }],
+    availability: [1, 2, 3, 4, 5, 6, 7].map(weekday => ({ weekday, windows: [{ start: '20:00', end: '21:00' }] })),
+    fixedCommitments: [], availabilityConfirmed: true, commitmentsConfirmed: true,
+  })
+  // 没空那天只有一条 180 分钟的练习(可让档):每天 60 分钟,缩到下限也放不下,
+  // 弹性引擎只能删掉它「让位」;变动清单必须带说明,确认真删,撤销能原样恢复。
+  await seedActivePlan(fake, USER, [
+    { day: 1, minutes: 180, subject: '数学', title: '极限练习', chapterKind: 'practice' },
+  ], { brief })
+  const service = serviceWithAdjust(fake, {
+    kind: 'unavailable', days: [dayIso(1)], summary: '明天没空',
+  }, {
+    // 自动模型增量已下线:若仍被调用,这里直接炸掉测试
+    adjustIncremental: async () => { throw new Error('adjustIncremental 不应再被自动调用') },
+  })
+
+  const result = await service.adjust(USER, { message: '明天有事' })
+  assert.ok(result.adjustment)
+  assert.equal(result.adjustment.changes.length, 1)
+  assert.equal(result.adjustment.changes[0].kind, 'removed')
+  assert.equal(result.adjustment.changes[0].id, 1000)
+  assert.match(result.adjustment.changes[0].note ?? '', /让位/)
+
+  await service.confirmAdjustment(USER, result.adjustment.id)
+  assert.equal(fake.state.items.length, 0)
+
+  const undone = await service.undoAdjustment(USER, result.adjustment.id)
+  const restored = undone.items.find(item => item.title === '极限练习')
+  assert.ok(restored, '撤销应恢复被删的可让任务')
+  assert.equal(restored!.planDate, dayIso(1))
+  assert.equal(restored!.minutes, 180)
+})
+
 test('adjust 路由:日程类调整产单时带 l2 路由,追问时不带', async () => {
   const fake = createFakeDb()
   await seedActivePlan(fake, USER, [{ day: 1, minutes: 120 }])
@@ -2104,7 +2636,7 @@ test('adjust 弹性:下午没空 → 确认后当天任务不留在没空时段'
   assert.ok(day1.some(item => item.startTime! >= '19:00'), '上午装不下的任务应排到晚上')
 })
 
-test('adjust 弹性:确定性引擎溢出 → 模型增量兜底,硬校验通过后单方案待确认', async () => {
+test('adjust 弹性:确定性引擎溢出 → 直接给方案卡,不再自动调用模型增量', async () => {
   const fake = createFakeDb()
   await seedActivePlan(fake, USER, [
     { day: 0, minutes: 120, subject: '数学', title: '任务A' },
@@ -2113,6 +2645,7 @@ test('adjust 弹性:确定性引擎溢出 → 模型增量兜底,硬校验通过
     { day: 3, minutes: 120, subject: '政治', title: '任务D' },
     { day: 4, minutes: 120, subject: '政治', title: '任务E' },
   ])
+  let incrementalCalls = 0
   const service = createPlanningService(fake.db, {
     configured: () => true,
     generate: async input => ({ title: `${input.targetType}备考计划`, plan: generateRulePlan(input) }),
@@ -2127,15 +2660,18 @@ test('adjust 弹性:确定性引擎溢出 → 模型增量兜底,硬校验通过
       horizonDays: 5,
       note: '今天没空,明天只剩两小时', summary: '今天没空', needClarify: false, clarifyQuestion: '',
     }),
-    adjustIncremental: async () => ({
-      changes: [{ id: 1000, dayOffset: 1 }, { id: 1001, dayOffset: 2 }],
-      drops: [],
-    }),
+    // 自动 LLM 重排已停用:即使注入了增量能力,服务端也不得调用
+    adjustIncremental: async () => {
+      incrementalCalls += 1
+      return { changes: [{ id: 1000, dayOffset: 1 }, { id: 1001, dayOffset: 2 }], drops: [] }
+    },
   })
 
   const result = await service.adjust(USER, { message: '今天没空,明天只剩两小时' })
   assert.ok(result.adjustment)
-  assert.equal(result.adjustment.options, null)
+  assert.equal(incrementalCalls, 0, '确定性引擎溢出时不再自动调用模型增量')
+  assert.ok(result.adjustment.options, '应直接给确定性方案卡')
+  assert.deepEqual(result.adjustment.options!.map(option => option.id), ['compress', 'spill', 'drop'])
   const moved = new Map(result.adjustment.changes.map(change => [change.id, change]))
   assert.equal(moved.get(1000)!.to!.planDate, dayIso(1))
   assert.equal(moved.get(1001)!.to!.planDate, dayIso(2))
@@ -2179,39 +2715,6 @@ test('adjust L2-1:多任务从没空日顺延到窗口末尾;单方案不再强�
   const dates = plan.items.filter(item => item.id >= 1000 && item.id <= 1003)
     .map(item => item.planDate).sort()
   assert.deepEqual(dates, [dayIso(3), dayIso(3), dayIso(3), dayIso(4)])
-})
-
-test('adjust L2-2:scope 重排两次校验不过 → 降级确定性删减,不把 502 甩给用户', async () => {
-  const fake = createFakeDb()
-  await seedActivePlan(fake, USER, [
-    { day: 0, minutes: 60 }, { day: 1, minutes: 60 }, { day: 2, minutes: 60 }, { day: 3, minutes: 60 },
-  ], { brief: qualityBrief() })
-  let l2Calls = 0
-  const service = createPlanningService(fake.db, {
-    configured: () => true,
-    generate: async input => ({ title: `${input.targetType}备考计划`, plan: generateRulePlan(input) }),
-    adjustIntent: async () => ({
-      kind: 'adjust_scope', days: [], windows: [], commitments: [],
-      tasks: [], newTasks: [], clarifyOptions: [],
-      scope: [{ subject: '英语一', remainingMinutes: 0 }],
-      note: '', summary: '英语一目标清零', needClarify: false, clarifyQuestion: '',
-    }),
-    // 240 分钟排进 180 分钟的一天 → 两次校验都不过,走确定性兜底
-    adjustL2: async () => {
-      l2Calls += 1
-      return [{ dayOffset: 0, subject: '数学', title: 'x', minutes: 240 }]
-    },
-  })
-
-  const result = await service.adjust(USER, { message: '英语一不用学了' })
-  assert.ok(result.adjustment)
-  assert.equal(l2Calls, 2)
-  assert.equal(result.adjustment.changes.filter(change => change.kind === 'removed').length, 4)
-  // 草稿阶段任务原封不动
-  assert.equal(fake.state.items.filter(item => item.status === 'pending').length, 4)
-
-  const plan = await service.confirmAdjustment(USER, result.adjustment.id)
-  assert.equal(plan.items.length, 0)
 })
 
 // ---------- 手工微调与锁定(任务 #78) ----------
@@ -2270,6 +2773,37 @@ test('手工新增与删除:新增项落库并排时段,删除后不留痕', asy
   const afterDelete = await service.deletePlanItem(USER, added.item.id)
   assert.equal(afterDelete.items.some(item => item.id === added.item!.id), false)
   assert.equal(afterDelete.items.length, 1)
+})
+
+test('手工计划项: checkpoint 日新增/编辑被拒绝', async () => {
+  const fake = createFakeDb()
+  const service = serviceWith(fake)
+  await seedActivePlan(fake, USER, [{ day: 0, minutes: 60, subject: '民法', title: '精讲' }])
+  fake.state.plans[0].targetType = '法考'
+  fake.state.plans[0].checkpointExamDate = new Date(`${dayIso(2)}T00:00:00.000Z`)
+  const existing = fake.state.items.find(row => row.title === '精讲')!
+  const subject = String(existing.subject)
+
+  await assert.rejects(() => service.addPlanItem(USER, {
+    subject, title: '新任务', planDate: dayIso(2), minutes: 30, locked: false,
+  }), (error: any) => error.code === 'CHECKPOINT_DAY')
+
+  await assert.rejects(() => service.updatePlanItem(USER, existing.id, { planDate: dayIso(2) }),
+    (error: any) => error.code === 'CHECKPOINT_DAY')
+
+  // 遗留项本来就落在客观题日:仅改标题也要拦,409 要带日期供客户端提示换天
+  fake.state.items.push({
+    ...existing, id: 1001, title: '遗留项',
+    planDate: new Date(`${dayIso(2)}T00:00:00.000Z`),
+  })
+  await assert.rejects(() => service.updatePlanItem(USER, 1001, { title: '改名' }),
+    (error: any) => error.code === 'CHECKPOINT_DAY' && error.details?.date === dayIso(2))
+
+  // checkpoint 只锁客观题当天:换一天照常放行
+  const added = await service.addPlanItem(USER, {
+    subject: '复盘', title: '复盘当天错题', planDate: dayIso(3), minutes: 30, locked: false,
+  })
+  assert.equal(added.item?.planDate, dayIso(3))
 })
 
 test('brief/overview:手工改口径可回读,草案预算按实排统计', async () => {
@@ -2533,79 +3067,6 @@ test('drop_task:直接删减单方案,不调用 L2', async () => {
   assert.equal(plan.items[0].id, 1001)
 })
 
-// ---------- 延迟档案:确认前零副作用 ----------
-
-test('change_commitment:确认前档案与计划不变,确认后按新容量顺延,撤销完整还原', async () => {
-  const fake = createFakeDb()
-  const target = dayIso(1)
-  await seedActivePlan(fake, USER, [{ day: 1, minutes: 150, title: '阅读真题' }])
-  const originalBrief = JSON.parse(fake.state.profiles[0].briefJson)
-  const service = serviceWithAdjust(fake, {
-    kind: 'change_commitment',
-    commitments: [{ weekday: weekdayOf(target), start: '19:00', end: '20:00', label: '实习' }],
-    summary: '每周有一小时实习',
-  })
-
-  const result = await service.adjust(USER, { message: '每周那天 19 点到 20 点有实习' })
-  assert.ok(result.adjustment)
-  const row = fake.state.adjustments[0]
-  assert.ok(row.profileBeforeJson)
-  assert.ok(row.profileAfterJson)
-  // 确认前:档案与计划都保持原样
-  assert.deepEqual(JSON.parse(fake.state.profiles[0].briefJson), originalBrief)
-  assert.equal(dayOnlyRow(fake.state.items[0].planDate), target)
-
-  const plan = await service.confirmAdjustment(USER, result.adjustment.id)
-  assert.equal(plan.items.find(item => item.id === 1000)!.planDate, dayIso(2))
-  assert.equal(JSON.parse(fake.state.profiles[0].briefJson).fixedCommitments.length, 1)
-
-  const undone = await service.undoAdjustment(USER, result.adjustment.id)
-  assert.equal(undone.items.find(item => item.id === 1000)!.planDate, target)
-  assert.deepEqual(JSON.parse(fake.state.profiles[0].briefJson), originalBrief)
-})
-
-test('change_commitment:同一时段的单周与双周占用是两条,不会互相吞掉', async () => {
-  // 去重键必须与 mergeBrief / 课表上传合并同构(四个时段字段 + parity):
-  // 只按时段+名称去重会把「单周实习」和「双周实习」当成同一条,确认后用户少掉一条占用
-  const fake = createFakeDb()
-  await seedActivePlan(fake, USER, [{ day: 1, minutes: 60, title: '阅读真题' }])
-  const weekday = weekdayOf(dayIso(1))
-  const service = serviceWithAdjust(fake, {
-    kind: 'change_commitment',
-    commitments: [
-      { weekday, start: '19:00', end: '20:00', label: '实习', weekParity: 'odd' },
-      { weekday, start: '19:00', end: '20:00', label: '实习', weekParity: 'even' },
-      // 与第一条完全同键(含 parity):去重键若漏了 parity、或干脆不去重,下面的长度断言会红
-      { weekday, start: '19:00', end: '20:00', label: '实习', weekParity: 'odd' },
-    ],
-    summary: '单双周各一小时实习',
-  })
-
-  const result = await service.adjust(USER, { message: '单周和双周那天晚上都有实习' })
-  assert.ok(result.adjustment)
-  const after = JSON.parse(fake.state.adjustments[0].profileAfterJson)
-  assert.equal(after.fixedCommitments.length, 2)
-  assert.deepEqual(after.fixedCommitments.map((item: Row) => item.weekParity).sort(), ['even', 'odd'])
-})
-
-test('adjust_scope:只改目标且任务量够用 → 零变动调整单,确认后写档案', async () => {
-  const fake = createFakeDb()
-  await seedActivePlan(fake, USER, [
-    { day: 1, minutes: 60, subject: '英语一', title: '阅读真题' },
-  ], { brief: qualityBrief() })
-  const service = serviceWithAdjust(fake, {
-    kind: 'adjust_scope', scope: [{ subject: '英语一', remainingMinutes: 5000 }], summary: '提高目标',
-  })
-
-  const result = await service.adjust(USER, { message: '英语一剩余量改成 5000 分钟' })
-  assert.ok(result.adjustment)
-  assert.equal(result.adjustment.changes.length, 0)
-  assert.equal(dayOnlyRow(fake.state.items[0].planDate), dayIso(1))
-
-  await service.confirmAdjustment(USER, result.adjustment.id)
-  assert.equal(JSON.parse(fake.state.profiles[0].briefJson).examSubjects[0].remainingMinutes, 5000)
-})
-
 // ---------- 复习节奏固定 / 新任务补章节 / 法考 checkpoint 封锁 ----------
 
 test('调整:复习节奏任务固定不动,重排只挪其它任务', async () => {
@@ -2681,59 +3142,6 @@ test('调整:新增任务按目标日所在周从计划工件补章节', async (
   assert.equal(row.mastered, false)
 })
 
-test('调整 L2:复习节奏任务不进重排集合、按日扣容量,展开后原样保留', async () => {
-  const fake = createFakeDb()
-  await seedActivePlan(fake, USER, [
-    { day: 0, minutes: 60, title: '任务A' },
-    { day: 1, minutes: 60, title: '任务B' },
-    { day: 2, minutes: 60, title: '任务C' },
-    { day: 3, minutes: 60, title: '任务D' },
-    {
-      day: 2, minutes: 30, title: '本周错题回炉', cadence: 'weekly',
-      chapter: '阅读理解 · 复习', chapterId: 'english.reading', chapterKind: 'review', mastered: true,
-    },
-  ], { brief: qualityBrief() })
-  let l2Calls = 0
-  let captured: any
-  const service = createPlanningService(fake.db, {
-    configured: () => true,
-    generate: async input => ({ title: `${input.targetType}备考计划`, plan: generateRulePlan(input) }),
-    adjustIntent: async () => ({
-      kind: 'adjust_scope', days: [], windows: [], commitments: [], tasks: [], newTasks: [], clarifyOptions: [],
-      scope: [{ subject: '英语一', remainingMinutes: 0 }],
-      note: '', summary: '英语一目标清零', needClarify: false, clarifyQuestion: '',
-    }),
-    adjustL2: async input => {
-      l2Calls += 1
-      captured = input
-      return [
-        { dayOffset: 0, subject: '数学', title: '合并任务甲', minutes: 180 },
-        { dayOffset: 1, subject: '数学', title: '合并任务乙', minutes: 60 },
-      ]
-    },
-  })
-
-  const result = await service.adjust(USER, { message: '英语一不用学了' })
-  assert.ok(result.adjustment)
-  assert.equal(l2Calls, 1)
-  // 模型只看到 4 条可重排任务;回炉任务的 30 分钟从当天容量里扣掉,不会被重复排满
-  assert.equal(captured.pending.length, 4)
-  assert.ok(captured.pending.every((item: Row) => !item.cadence))
-  const cadenceDayIndex = captured.ledger.dayKeys.indexOf(dayIso(2))
-  assert.ok(cadenceDayIndex >= 0)
-  assert.equal(captured.ledger.dayCapacity[cadenceDayIndex], 150)
-  assert.equal(captured.ledger.dayCapacity[captured.ledger.dayKeys.indexOf(dayIso(1))], 180)
-
-  // 重排结果里回炉任务不进变动清单,确认后日期/分钟/章节都不变
-  assert.ok(result.adjustment.changes.every(change => change.id !== 1004))
-  const plan = await service.confirmAdjustment(USER, result.adjustment.id)
-  const cadenceItem = plan.items.find(item => item.id === 1004)!
-  assert.equal(cadenceItem.planDate, dayIso(2))
-  assert.equal(cadenceItem.minutes, 30)
-  assert.equal(cadenceItem.cadence, 'weekly')
-  assert.equal(plan.items.find(item => item.id === 1000)!.minutes, 180)
-})
-
 /** 法考双日期 + 估算科目:有效容量少一天,预算目标就能直接看出差别(与确认页口径一致) */
 function seedCheckpointBudgetPlan(fake: ReturnType<typeof createFakeDb>, withCheckpoint: boolean) {
   const brief = adjustBrief()
@@ -2741,9 +3149,9 @@ function seedCheckpointBudgetPlan(fake: ReturnType<typeof createFakeDb>, withChe
     name: '民法', progress: '', scope: '', remainingMinutes: 17900,
     milestone: '', milestoneDate: '', milestoneMinutes: 0, estimated: true,
   }]
-  // 6 × 2980 = 17880:比封锁后的目标 17850 多,比不封锁的目标 17900 少
+  // 每天一条小任务,其中第 3 天(索引 2)就是法考客观题日:容量为 0 时它必须被挪走
   const entries = Array.from({ length: 6 }, (_, index) => ({
-    day: index, minutes: 2980, subject: '民法', title: `民法任务${index}`,
+    day: index, minutes: 60, subject: '民法', title: `民法任务${index}`,
   }))
   void seedActivePlan(fake, USER, entries, { brief })
   if (withCheckpoint) {
@@ -2752,57 +3160,43 @@ function seedCheckpointBudgetPlan(fake: ReturnType<typeof createFakeDb>, withChe
   }
 }
 
-function serviceWithCheckpointAdjust(fake: ReturnType<typeof createFakeDb>, probes: { budget?: Row; ledgers?: any[]; calls?: number }) {
+function serviceWithCheckpointAdjust(fake: ReturnType<typeof createFakeDb>, probes: { budget?: Row }) {
   return createPlanningService(fake.db, {
     configured: () => true,
     generate: async input => ({ title: `${input.targetType}备考计划`, plan: generateRulePlan(input) }),
     adjustIntent: async (input: any) => {
       probes.budget = input.budget
+      // 容量类意图:把第 3 天(索引 2)压到 0 分钟;法考计划里这天就是客观题日
       return {
-        kind: 'adjust_scope', days: [], windows: [], commitments: [], tasks: [], newTasks: [], clarifyOptions: [],
-        scope: [{ subject: '民法', remainingMinutes: 17900 }],
-        note: '', summary: '民法目标微调', needClarify: false, clarifyQuestion: '',
+        kind: 'reduce_capacity', days: [], windows: [{ day: dayIso(2), minutes: 0 }],
+        commitments: [], tasks: [], newTasks: [], scope: [], clarifyOptions: [],
+        note: '', summary: '第 3 天不学', needClarify: false, clarifyQuestion: '',
       }
-    },
-    adjustL2: async input => {
-      probes.calls = (probes.calls ?? 0) + 1
-      ;(probes.ledgers ??= []).push(input.ledger)
-      // 蓄意排在客观题当天:必须被 validateL2 拒绝,而不是静默落库
-      return [{ dayOffset: 2, subject: '民法', title: '全部合并', minutes: input.ledger.totalMinutes }]
     },
   })
 }
 
-test('调整 checkpoint:客观题当天容量为 0,预算少一天,落到该日的重排被拒绝后降级', async () => {
+test('调整 checkpoint:预算少一天,调整单快照里没有任务落在客观题当天', async () => {
   const fake = createFakeDb()
   await seedCheckpointBudgetPlan(fake, true)
-  const probes: { budget?: Row; ledgers?: any[]; calls?: number } = {}
+  const probes: { budget?: Row } = {}
   const service = serviceWithCheckpointAdjust(fake, probes)
 
-  const result = await service.adjust(USER, { message: '民法目标还是 17900 分钟' })
+  const result = await service.adjust(USER, { message: '客观题那天不学' })
   assert.ok(result.adjustment)
   // 预算与确认页同口径:封锁一天 → 有效容量 119 天 × 150 分钟,估算科目目标直接少 150
   assert.equal(probes.budget!.targetMinutes, 17850)
-  // 每日容量表:客观题当天 0,其它日仍按净空闲
-  const ledger = probes.ledgers![0]
-  assert.equal(ledger.dayCapacity[0], 180)
-  assert.equal(ledger.dayKeys.indexOf(dayIso(2)) >= 0, true)
-  assert.equal(ledger.dayCapacity[ledger.dayKeys.indexOf(dayIso(2))], 0)
-  // 两次校验都不过 → 降级为确定性删减(删掉第 6 天那条),不静默落库
-  assert.equal(probes.calls, 2)
-  assert.deepEqual(result.adjustment.changes.map(change => change.kind), ['removed'])
-  // 收紧窗口只覆盖被删项所在的那一天,afterJson 因此是空的:这条快照断言本身证明不了
-  // 「客观题日没排任务」,封锁是否真实生效由下一条覆盖该日的用例证明
+  // 调整单快照(收紧后)非空,且没有任何任务落在客观题当天
   const draft = fake.state.adjustments.find(row => row.status === 'draft')!
-  assert.equal(dayOnlyRow(draft.windowFrom), dayIso(5))
-  assert.equal(dayOnlyRow(draft.windowTo), dayIso(5))
-  const before = JSON.parse(String(draft.beforeJson)) as Row[]
-  assert.deepEqual(before.map(item => item.title), ['民法任务5'])
   const after = JSON.parse(String(draft.afterJson)) as Row[]
-  assert.equal(after.length, 0)
+  assert.ok(after.length > 0, 'afterJson 为空时 every 断言是空转的')
+  assert.ok(after.every(item => dayOnlyRow(item.planDate) !== dayIso(2)))
+
+  const plan = await service.confirmAdjustment(USER, result.adjustment.id)
+  assert.ok(plan.items.every(item => dayOnlyRow(item.planDate) !== dayIso(2)))
 })
 
-test('调整 checkpoint:重排窗口覆盖客观题当天时,快照非空且没有任何任务落在该日', async () => {
+test('调整 checkpoint:调整窗口覆盖客观题当天时,快照非空且没有任何任务落在该日', async () => {
   const fake = createFakeDb()
   await seedActivePlan(fake, USER, [
     { day: 0, minutes: 60, subject: '英语一', title: '真题一' },
@@ -2812,47 +3206,15 @@ test('调整 checkpoint:重排窗口覆盖客观题当天时,快照非空且没�
   ])
   fake.state.plans[0].targetType = '法考'
   fake.state.plans[0].checkpointExamDate = new Date(`${dayIso(2)}T00:00:00.000Z`)
-  let calls = 0
-  let captured: any
-  const service = createPlanningService(fake.db, {
-    configured: () => true,
-    generate: async input => ({ title: `${input.targetType}备考计划`, plan: generateRulePlan(input) }),
-    adjustIntent: async () => ({
-      kind: 'adjust_scope', days: [], windows: [], commitments: [], tasks: [], newTasks: [], clarifyOptions: [],
-      scope: [{ subject: '英语一', remainingMinutes: 200 }],
-      note: '', summary: '英语一降到 200', needClarify: false, clarifyQuestion: '',
-    }),
-    adjustL2: async input => {
-      calls += 1
-      captured = input
-      if (calls === 1) {
-        // 蓄意把真题四排到客观题当天:账本容量为 0,必须被 validateL2 拒绝
-        return [
-          { dayOffset: 0, subject: '英语一', title: '真题一', minutes: 60 },
-          { dayOffset: 2, subject: '英语一', title: '真题四', minutes: 60 },
-          { dayOffset: 1, subject: '英语一', title: '真题二', minutes: 60 },
-        ]
-      }
-      // 回喂后改排:真题四挪到第一天、真题三删除,合计 180 ≤ 新目标 200
-      return [
-        { dayOffset: 0, subject: '英语一', title: '真题一', minutes: 60 },
-        { dayOffset: 0, subject: '英语一', title: '真题四', minutes: 60 },
-        { dayOffset: 1, subject: '英语一', title: '真题二', minutes: 60 },
-      ]
-    },
+  const service = serviceWithAdjust(fake, {
+    kind: 'reduce_capacity', windows: [{ day: dayIso(2), minutes: 0 }], summary: '客观题当天不学',
   })
 
-  const result = await service.adjust(USER, { message: '英语一只剩 200 分钟' })
+  const result = await service.adjust(USER, { message: '客观题当天不学' })
   assert.ok(result.adjustment)
-  // 第一次排到客观题当天被拒、第二次才通过:容量 0 的封锁是真的,不是断言空转
-  assert.equal(calls, 2)
-  assert.equal(captured.ledger.dayCapacity[captured.ledger.dayKeys.indexOf(dayIso(2))], 0)
-
-  // 收紧后的窗口覆盖客观题当天(上一条用例的窗口被缩到其它日期,断言才空转);
-  // 快照本身非空,且没有任何 item 落在该日;确认后整份计划也干净
+  // 收紧后的窗口从客观题当天开始;快照本身非空,且没有任何 item 落在该日;确认后整份计划也干净
   const draft = fake.state.adjustments.find(row => row.status === 'draft')!
-  assert.equal(dayOnlyRow(draft.windowFrom), dayIso(0))
-  assert.equal(dayOnlyRow(draft.windowTo), dayIso(3))
+  assert.equal(dayOnlyRow(draft.windowFrom), dayIso(2))
   const beforeSnap = JSON.parse(String(draft.beforeJson)) as Row[]
   assert.ok(beforeSnap.some(item => dayOnlyRow(item.planDate) === dayIso(2)))
   const afterSnap = JSON.parse(String(draft.afterJson)) as Row[]
@@ -2860,21 +3222,24 @@ test('调整 checkpoint:重排窗口覆盖客观题当天时,快照非空且没�
   assert.ok(afterSnap.every(item => dayOnlyRow(item.planDate) !== dayIso(2)))
 
   const plan = await service.confirmAdjustment(USER, result.adjustment.id)
-  assert.equal(plan.items.length, 3)
+  assert.equal(plan.items.length, 4)
   assert.ok(plan.items.every(item => dayOnlyRow(item.planDate) !== dayIso(2)))
 })
 
-test('调整 checkpoint:单日期计划不封锁,同样任务量不会触发 L2 重排', async () => {
+test('调整 checkpoint:单日期计划不扣预算,封锁只来自调整意图', async () => {
   const fake = createFakeDb()
   await seedCheckpointBudgetPlan(fake, false)
-  const probes: { budget?: Row; ledgers?: any[]; calls?: number } = {}
+  const probes: { budget?: Row } = {}
   const service = serviceWithCheckpointAdjust(fake, probes)
 
-  const result = await service.adjust(USER, { message: '民法目标还是 17900 分钟' })
-  // 不封锁:预算目标 17900 ≥ 已排 17880,不需要重排,档案也没变化 → 只追问,不产调整单
-  assert.equal(result.adjustment, null)
+  const result = await service.adjust(USER, { message: '第 3 天不学' })
+  assert.ok(result.adjustment)
+  // 不封锁:预算目标 17900(不是 17850);同一天照样按容量意图把任务挪走
   assert.equal(probes.budget!.targetMinutes, 17900)
-  assert.equal(probes.calls ?? 0, 0)
+  const draft = fake.state.adjustments.find(row => row.status === 'draft')!
+  const after = JSON.parse(String(draft.afterJson)) as Row[]
+  assert.ok(after.length > 0, 'afterJson 为空时 every 断言是空转的')
+  assert.ok(after.every(item => dayOnlyRow(item.planDate) !== dayIso(2)))
 })
 
 test('调整 checkpoint:弹性重排不往客观题当天放任务', async () => {
@@ -2909,36 +3274,6 @@ test('调整 checkpoint:挪动/新增目标日落在客观题当天 → 追问�
   assert.equal(add.adjustment, null)
   assert.match(add.reply, /客观题/)
   assert.equal(fake.state.adjustments.length, 0)
-})
-
-test('调整目标兜底:确定性删减不删复习节奏任务,也不把它的分钟算进目标', async () => {
-  const fake = createFakeDb()
-  await seedActivePlan(fake, USER, [
-    {
-      day: 1, minutes: 30, subject: '英语一', title: '本周错题回炉', cadence: 'weekly',
-      chapter: '阅读理解 · 复习', chapterId: 'english.reading', chapterKind: 'review', mastered: true,
-    },
-    { day: 1, minutes: 60, subject: '英语一', title: '真题一' },
-    { day: 1, minutes: 60, subject: '英语一', title: '真题二' },
-    { day: 1, minutes: 60, subject: '英语一', title: '真题三' },
-  ])
-  // 不注入 adjustL2:重排直接失败,走 trimToTarget 确定性删减路径
-  const service = serviceWithAdjust(fake, {
-    kind: 'adjust_scope', scope: [{ subject: '英语一', remainingMinutes: 120 }], summary: '降到 120',
-  })
-
-  const result = await service.adjust(USER, { message: '英语一目标降到 120 分钟' })
-  assert.ok(result.adjustment)
-  // 可删项 180 分钟 → 目标 120:删一条 60 正好;若把回炉的 30 也记账,就会多删一条
-  assert.deepEqual(result.adjustment.changes.map(change => change.kind), ['removed'])
-  assert.equal(result.adjustment.changes[0].title, '真题三')
-
-  const plan = await service.confirmAdjustment(USER, result.adjustment.id)
-  const cadenceItem = plan.items.find(item => item.id === 1000)!
-  assert.equal(cadenceItem.planDate, dayIso(1))
-  assert.equal(cadenceItem.minutes, 30)
-  assert.equal(cadenceItem.cadence, 'weekly')
-  assert.equal(plan.items.length, 3)
 })
 
 /** 临时切到旧调整引擎:env 是进程级单例,用例内改完必须还原 */

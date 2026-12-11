@@ -192,7 +192,7 @@ function fmt(d: Date): string {
 /**
  * 法考双日期:只有法考消费 checkpoint。用户切换过目标类型时档案里可能残留旧的客观题日,
  * 其他目标类型一律忽略(清除动作留给客户端后续版本,这里不能因为脏字段拦生成)。
- * ProfileInput 里 checkpointExamDate 是 Date(schema 已归一为 UTC 零点);
+ * ProfileInput 里 checkpointExamDate 是 Date(schema 已归一为 UTC 零点),空串表示用户已清除;
  * 容忍传入字符串是防御旧调用方,统一折算成 YYYY-MM-DD。
  */
 function checkpointIsoOf(input: AiPlanningInput): string | null {

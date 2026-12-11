@@ -14,6 +14,9 @@ import type { PlanBrief } from './document'
  * / adjust_scope=调整科目剩余量或里程碑 / lock_task=锁定任务不再让 AI 动 / chat=闲聊或没说清
  * / change_exam_date、change_availability、change_subjects、change_mastered=结构性变化:
  *   服务端只识别并返回路由(去档案/口径页),绝不在这条链路上自动改写档案
+ *
+ * 调整器只处理「已实施层面」的任务安排:change_commitment / adjust_scope 属于计划层面的大改
+ * (固定占用、科目目标/里程碑),服务端只用于识别并路由到档案页/口径页,不产出任何调整内容。
  */
 export type AdjustIntentKind =
   | 'unavailable' | 'reduce_capacity' | 'change_commitment'
@@ -188,9 +191,9 @@ export function buildSystemPrompt(): string {
     '用户会告诉你一件突发事情、想改的任务或想调整的目标。',
     '你的任务是把这句话解析成结构化意图,只输出 JSON,不要输出多余文本。',
     'JSON 字段:',
-    '- kind: "unavailable"(某几天完全没空) | "reduce_capacity"(某几天可用时间变少) | "change_commitment"(每周固定占用变了,如换课表)',
+    '- kind: "unavailable"(某几天完全没空) | "reduce_capacity"(某几天可用时间变少) | "change_commitment"(每周固定占用变了,如换课表;只用于提示去档案更新并重新排方案,不得产出调整内容)',
     '  | "move_task"(把某条任务挪到另一天) | "add_task"(新增一条任务) | "drop_task"(删掉某条任务)',
-    '  | "adjust_scope"(调整科目剩余量/里程碑) | "lock_task"(以后别再动某科/某条) | "reschedule"(把落后/未完成的任务整体重新排进后面的空档) | "chat"(闲聊或信息不足)',
+    '  | "adjust_scope"(调整科目剩余量/里程碑;只用于提示去口径页修改并重新排方案,不得产出调整内容) | "lock_task"(以后别再动某科/某条) | "reschedule"(把落后/未完成的任务整体重新排进后面的空档) | "chat"(闲聊或信息不足)',
     '  | "change_exam_date"(考试日期延期/提前/变更) | "change_availability"(长期作息变化)',
     '  | "change_subjects"(加减科目/换目标) | "change_mastered"(某章已学完/已掌握)',
     '- examDateChange: 仅 kind="change_exam_date" 时输出 {finalDate?, checkpointDate?},都是 YYYY-MM-DD 的未来日期;',
@@ -211,7 +214,7 @@ export function buildSystemPrompt(): string {
     '  每项 {subject, title?, date?, level};level 只能是 "protect"(重要) 或 "elastic"(可让);没有明确说法时不要输出该字段',
     '- horizonDays: 仅当用户明确说「这周/到周末/未来 N 天」时输出含今天在内的总天数(5..14);没说就省略',
     '- 日程类调整(没空/时间变少/挪任务/新增任务)最多只看 14 天;更远的日期不要用于这些字段。',
-    '  科目目标/里程碑(adjust_scope)可以看 30 天。',
+    '  科目目标/里程碑(adjust_scope)只用于识别与路由,不需要日期;这两类都不得产出任务/日期调整内容。',
     '- note: 从用户原话提取的补充说明,一句话',
     '- summary: 用一句话向用户复述你的理解,不超过 30 字',
     '- needClarify: 布尔,信息不足需要追问时为 true',

@@ -202,6 +202,10 @@ export function canonicalBrief(brief: PlanBrief, examDate: string): string {
     periods: [...(brief.periods ?? [])].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)),
     availabilityConfirmed: brief.availabilityConfirmed,
     commitmentsConfirmed: brief.commitmentsConfirmed,
+    // 考生偏好会进生成提示、改变模型产出,所以参与哈希;但同样只在真填了才写,
+    // 空串一旦出现,所有旧简报的 briefHash 都会变(同 termWeekOneStart 的坑)。
+    // 位置在锚点之前:termWeekOneStart 必须留在最末,旧测试按「追加在末尾」对拍字节。
+    ...(brief.preference ? { preference: brief.preference } : {}),
     // 只有真填了校历第 1 周才写进哈希:空串一旦出现,所有旧简报的 briefHash 都会变,
     // 线上已有计划的调整单(briefContextHash)会集体失效
     ...(brief.termWeekOneStart ? { termWeekOneStart: brief.termWeekOneStart } : {}),
@@ -217,10 +221,19 @@ export function briefContextHash(brief: PlanBrief | null, examDate: string): str
   return brief ? briefHash(brief, examDate) : createHash('sha256').update(`empty:${examDate}`).digest('hex')
 }
 
-export function capacityByWeekday(brief: PlanBrief, startDate: Date, examDate: Date): Array<{ weekday: number; minutes: number }> {
+export function capacityByWeekday(
+  brief: PlanBrief, startDate: Date, examDate: Date,
+  options: { blockedDates?: string[] } = {},
+): Array<{ weekday: number; minutes: number }> {
+  // 封锁日(法考客观题当天)不排任务,也不能按 0 分钟参与每周平均 ——
+  // 那样会把当天的可用时间摊薄到整个星期,展示口径比实际能排的少;
+  // 正确做法是整天跳过:不进分子,也不进分母
+  const blocked = new Set(options.blockedDates ?? [])
   const totals = new Map<number, { total: number; count: number }>()
   for (let cursor = dayStart(startDate).getTime(); cursor < dayStart(examDate).getTime(); cursor += DAY_MS) {
     const date = new Date(cursor)
+    const day = date.toISOString().slice(0, 10)
+    if (blocked.has(day)) continue
     const weekday = date.getUTCDay() || 7
     const entry = totals.get(weekday) ?? { total: 0, count: 0 }
     entry.total += Math.max(0, netAvailableMinutes(brief, date))
@@ -324,10 +337,14 @@ export function buildPlanOverview(
   if (scheduledTotal > Math.floor(budget.targetMinutes * 1.05) + 1) {
     warnings.push({ code: 'TOTAL_OVER_BUDGET', message: `总排量 ${scheduledTotal} 分钟超过目标 ${budget.targetMinutes} 分钟` })
   }
+  // 阶段容量必须与预算同口径:封锁日容量为 0,跳过而不是计入 ——
+  // 否则含封锁日的阶段会按虚高的容量分走更多目标,与 budget.capacityMinutes 对不上
   const stageCapacity = stages.map(stage => {
     let total = 0
     const end = new Date(`${stage.endDate}T00:00:00.000Z`)
     for (let cursor = new Date(`${stage.startDate}T00:00:00.000Z`); cursor <= end; cursor = new Date(cursor.getTime() + DAY_MS)) {
+      const day = cursor.toISOString().slice(0, 10)
+      if (blocked.has(day)) continue
       total += Math.max(0, netAvailableMinutes(brief, cursor))
     }
     return total

@@ -102,6 +102,10 @@ private fun projectedTask(
         planId = plan.id,
         planItemId = item.id,
         createdAt = now,
+        planChapter = item.chapter,
+        planChapterKind = item.chapterKind,
+        planMastered = item.mastered,
+        planCadence = item.cadence,
     )
     return base.copy(
         subjectId = subjectIds[item.subject] ?: base.subjectId,
@@ -116,6 +120,10 @@ private fun projectedTask(
         completedAt = if (item.status == "done") item.completedAt ?: base.completedAt ?: dueAt else null,
         planSlot = item.slot,
         planStartTime = item.startTime,
+        planChapter = item.chapter,
+        planChapterKind = item.chapterKind,
+        planMastered = item.mastered,
+        planCadence = item.cadence,
         updatedAt = now,
         dirty = false,
     )

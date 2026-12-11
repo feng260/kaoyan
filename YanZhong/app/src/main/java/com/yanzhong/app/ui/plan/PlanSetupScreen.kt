@@ -1,8 +1,10 @@
 package com.yanzhong.app.ui.plan
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -127,6 +129,19 @@ fun PlanSetupScreen(padding: PaddingValues, navController: NavHostController, pr
                                         onValueChange = vm::setCheckpointExamDate,
                                         label = "客观题日期（可选）"
                                     )
+                                    if (state.checkpointExamDate.isNotBlank()) {
+                                        // 清除要先落到本地状态,保存时以显式空串下发;服务端把缺键当「保留旧日期」,
+                                        // 所以不能只是把输入框擦掉
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            TextAction(
+                                                text = "清除客观题日期",
+                                                onClick = { vm.setCheckpointExamDate("") }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(20.dp))

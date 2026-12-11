@@ -100,37 +100,35 @@ test('drop:删除最少的非锁定项,锁定项一次都不删', () => {
     item(3, '2026-11-04', 90, '数学', { priority: 0 }),
     item(4, '2026-11-04', 90, '英语', { priority: 2 }),
   ]
-  const options = buildAdjustmentOptions(input([locked, ...open], { '2026-11-03': 0, '2026-11-04': 150 }))
+  // 档位取代旧的弱科/优先级启发:可让先删,普通排在后面
+  const options = buildAdjustmentOptions(input([locked, ...open], { '2026-11-03': 0, '2026-11-04': 150 }, {
+    tiers: new Map([[3, 'normal'], [4, 'elastic']]),
+  }))
   const drop = options.find(option => option.id === 'drop')
   assert.ok(drop, '应给出删减方案')
   assert.equal(drop!.impact.removedCount, 1, '删一条就够,不应多删')
   const keptLocked = lockedOf(drop!, 2)
   assert.equal(keptLocked.planDate, '2026-11-04')
   assert.equal(drop!.after.some(entry => entry.id === 2), true)
-  assert.equal(drop!.after.some(entry => entry.id === 4), false, '先删非薄弱、低优先级的任务')
+  assert.equal(drop!.after.some(entry => entry.id === 4), false, '先删可让任务,普通任务留到最后')
 })
 
-test('lower_target:持续性容量下降时按科目下调剩余量与里程碑', () => {
-  const open = [
-    item(3, '2026-11-03', 60, '数学'),
-    item(4, '2026-11-03', 60, '数学'),
-    item(5, '2026-11-03', 60, '英语'),
-  ]
-  const options = buildAdjustmentOptions(input(open, { '2026-11-03': 0, '2026-11-04': 100 }, {
-    intentKind: 'reduce_capacity',
-  }))
-  const lower = options.find(option => option.id === 'lower_target')
-  assert.ok(lower, '压缩/顺延都不可行时应给出调低目标方案')
-  const profile = JSON.parse(lower!.profileAfter!) as PlanBrief
-  const math = profile.examSubjects.find(subject => subject.name === '数学')!
-  const english = profile.examSubjects.find(subject => subject.name === '英语')!
-  assert.ok(math.remainingMinutes < 400)
-  assert.ok(english.remainingMinutes < 200)
-  assert.ok(math.milestoneMinutes <= math.remainingMinutes)
-  assert.equal(lower!.after.some(entry => entry.id === 3 || entry.id === 4 || entry.id === 5), true)
+test('调整方案不再包含 lower_target,也不带 profileAfter', () => {
+  const options = buildAdjustmentOptions({
+    before: [
+      { id: 1, subject: '数学', title: 'A', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+      { id: 2, subject: '数学', title: 'B', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+    ],
+    windowFrom: '2026-11-10', windowTo: '2026-11-12', examDate: '2026-11-20',
+    capacity: new Map([['2026-11-10', 60], ['2026-11-11', 60], ['2026-11-12', 60]]),
+    dailyCapacity: () => 60,
+    brief: brief(), intentKind: 'reduce_capacity',
+  })
+  assert.ok(options.every(option => option.id !== ('lower_target' as any)))
+  assert.ok(options.every(option => !('profileAfter' in option)))
 })
 
-test('方案去重、推荐顺序固定且最多 4 条', () => {
+test('方案去重、推荐顺序固定且最多 3 条', () => {
   const open = [
     item(3, '2026-11-03', 60, '数学'),
     item(4, '2026-11-03', 60, '数学'),
@@ -139,8 +137,8 @@ test('方案去重、推荐顺序固定且最多 4 条', () => {
   const options = buildAdjustmentOptions(input(open, { '2026-11-03': 0, '2026-11-04': 100 }, {
     intentKind: 'reduce_capacity', dailyCapacity: () => 120,
   }))
-  assert.ok(options.length <= 4)
-  const order = ['compress', 'spill', 'drop', 'lower_target']
+  assert.ok(options.length <= 3)
+  const order = ['compress', 'spill', 'drop']
   const indexes = options.map(option => order.indexOf(option.id))
   assert.deepEqual(indexes, [...indexes].sort((a, b) => a - b))
   const keys = options.map(option => JSON.stringify(option.changes))
@@ -194,6 +192,78 @@ test('复习节奏任务固定:任何方案都不挪/不缩/不删,且照常占�
   const drop = options.find(option => option.id === 'drop')!
   assert.equal(drop.after.some(entry => entry.id === 2), true)
   assert.equal(drop.impact.removedCount, 1)
+})
+
+test('compress: 优先缩可让任务,保护任务不缩', () => {
+  const options = buildAdjustmentOptions({
+    before: [
+      { id: 1, subject: '数学', title: '保护', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+      { id: 2, subject: '数学', title: '可让', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+    ],
+    windowFrom: '2026-11-10', windowTo: '2026-11-10', examDate: '2026-11-20',
+    capacity: new Map([['2026-11-10', 90]]), dailyCapacity: () => 90,
+    brief: brief(), intentKind: 'unavailable',
+    tiers: new Map([[1, 'protect'], [2, 'elastic']]),
+  })
+  const compress = options.find(option => option.id === 'compress')!
+  const keep = compress.after.find(value => value.id === 1)!
+  const shrink = compress.after.find(value => value.id === 2)!
+  assert.equal(keep.minutes, 60)
+  assert.ok(shrink.minutes < 60)
+})
+
+test('drop: 只删可让/普通,保护任务永不删', () => {
+  const options = buildAdjustmentOptions({
+    before: [
+      { id: 1, subject: '数学', title: '保护', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+      { id: 2, subject: '数学', title: '可让', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+    ],
+    windowFrom: '2026-11-10', windowTo: '2026-11-10', examDate: '2026-11-20',
+    capacity: new Map([['2026-11-10', 60]]), dailyCapacity: () => 60,
+    brief: brief(), intentKind: 'unavailable',
+    tiers: new Map([[1, 'protect'], [2, 'elastic']]),
+  })
+  const drop = options.find(option => option.id === 'drop')!
+  assert.ok(drop.after.some(value => value.id === 1))
+  assert.ok(!drop.after.some(value => value.id === 2))
+  // 保护任务一条都不进变动清单
+  assert.ok(drop.changes.every(change => change.id === 2), '保护任务不应出现在 drop 变动里')
+  // 删完当天正好放得下(容量 60 = 剩余保护 60),方案才被判定可行
+  assert.equal(drop.after.find(value => value.id === 1)!.minutes, 60)
+})
+
+test('drop: 删完保护任务仍超容量时不产删除方案', () => {
+  const options = buildAdjustmentOptions({
+    before: [
+      { id: 1, subject: '数学', title: '保护', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+      { id: 2, subject: '数学', title: '可让', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+    ],
+    windowFrom: '2026-11-10', windowTo: '2026-11-10', examDate: '2026-11-20',
+    capacity: new Map([['2026-11-10', 0]]), dailyCapacity: () => 0,
+    brief: brief(), intentKind: 'unavailable',
+    tiers: new Map([[1, 'protect'], [2, 'elastic']]),
+  })
+  // 溢出的保护任务无法安置:保护不能删,删光和可让任务后当天仍超容量 → 继续报容量不足
+  assert.equal(options.find(option => option.id === 'drop'), undefined)
+})
+
+test('spill: 保护与可让争抢缩水的当天,保护留在原日期、可让先顺延', () => {
+  const options = buildAdjustmentOptions({
+    before: [
+      { id: 1, subject: '数学', title: '保护', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+      { id: 2, subject: '数学', title: '可让', planDate: '2026-11-10', minutes: 60, status: 'pending' },
+    ],
+    windowFrom: '2026-11-10', windowTo: '2026-11-10', examDate: '2026-12-01',
+    capacity: new Map([['2026-11-10', 60]]), dailyCapacity: () => 60,
+    brief: brief(), intentKind: 'reduce_capacity',
+    tiers: new Map([[1, 'protect'], [2, 'elastic']]),
+  })
+  const spill = options.find(option => option.id === 'spill')
+  assert.ok(spill, '应给出顺延方案')
+  const kept = spill!.after.find(value => value.id === 1)!
+  const moved = spill!.after.find(value => value.id === 2)!
+  assert.equal(kept.planDate, '2026-11-10', '保护任务应保住原日期,不被可让任务挤走')
+  assert.equal(moved.planDate, '2026-11-11', '可让任务应先顺延到窗口后的空档')
 })
 
 test('复习节奏任务固定:容量扣减可判别(60+60+30 恰好填满当天,扣掉 30 后必须缩/挪)', () => {

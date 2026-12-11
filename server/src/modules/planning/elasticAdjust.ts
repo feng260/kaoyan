@@ -38,6 +38,8 @@ export interface ElasticResult {
   shrinkMinutes: number
   extendedTo: string
   notes: Map<number, string>
+  /** 为让重要任务放得下而被删除的可让任务(空数组表示没有删除) */
+  dropped: WindowSnapshotItem[]
 }
 
 const round5 = (n: number) => Math.round(n / 5) * 5
@@ -226,13 +228,67 @@ function runAttempt(input: ElasticInput, currentTo: string): {
   return { state, overflow, extendedTo: currentTo }
 }
 
-function finalize(input: ElasticInput, attempt: ReturnType<typeof runAttempt>): ElasticResult {
+/**
+ * 溢出兜底:只在「被事件波及的日期」(待动项的原日期)里,按「分钟数大优先、旧任务优先」
+ * 逐个尝试删除可让(elastic)任务再重放;未波及日期上的任务一律不动。
+ * 只有删完溢出归零才保留删除;删了仍溢出的半成品方案一律整体回退。
+ */
+function dropElasticToFit(
+  input: ElasticInput,
+  attempt: ReturnType<typeof runAttempt>,
+): { attempt: ReturnType<typeof runAttempt>; dropped: WindowSnapshotItem[] } {
+  if (attempt.overflow.length === 0) return { attempt, dropped: [] }
+  const itemsById = new Map(input.before.map(item => [item.id, item]))
+  // 待动项保留原 planDate:它的原日期就是事件波及日,删除只允许发生在这个集合里
+  const affectedDays = new Set(
+    input.demands
+      .map(demand => itemsById.get(demand.id)?.planDate)
+      .filter((day): day is string => Boolean(day)),
+  )
+  let current = attempt
+  const dropped: WindowSnapshotItem[] = []
+  const overflowDays = new Set(current.overflow.map(item => item.planDate))
+  const seen = new Set<number>()
+  // 已排下的可让任务和没放下的可让需求都算候选:后者丢掉就是「这次不排它」
+  const candidates = [...current.state.byId.values()].map(placed => placed.item)
+    .concat(current.overflow)
+    .filter(value => input.tiers.get(value.id) === 'elastic')
+    .filter(value => affectedDays.has(value.planDate))
+    .filter(value => {
+      if (seen.has(value.id)) return false
+      seen.add(value.id)
+      return true
+    })
+    .sort((a, b) => {
+      const aHit = overflowDays.has(a.planDate) ? 0 : 1
+      const bHit = overflowDays.has(b.planDate) ? 0 : 1
+      return aHit - bHit || b.minutes - a.minutes || a.id - b.id
+    })
+  for (const candidate of candidates) {
+    if (current.overflow.length === 0) break
+    const remaining = input.before.filter(value =>
+      value.id !== candidate.id && !dropped.some(gone => gone.id === value.id))
+    const next = runAttempt({ ...input, before: remaining }, attempt.extendedTo)
+    if (next.overflow.length < current.overflow.length) {
+      dropped.push(candidate)
+      current = next
+    }
+  }
+  // 删了还不干净就整体回退:不允许「删了任务仍报容量不足」的半成品方案
+  if (current.overflow.length > 0) return { attempt, dropped: [] }
+  return { attempt: current, dropped }
+}
+
+function finalize(input: ElasticInput, attempt: ReturnType<typeof runAttempt>, dropped: WindowSnapshotItem[] = []): ElasticResult {
   const { state, overflow, extendedTo } = attempt
   const beforeById = new Map(input.before.map(item => [item.id, item]))
-  const after: WindowSnapshotItem[] = input.before.map(item => {
-    const placed = state.byId.get(item.id)
-    return placed ? { ...item, planDate: placed.day, minutes: placed.minutes } : item
-  })
+  const droppedIds = new Set(dropped.map(value => value.id))
+  const after: WindowSnapshotItem[] = input.before
+    .filter(item => !droppedIds.has(item.id))
+    .map(item => {
+      const placed = state.byId.get(item.id)
+      return placed ? { ...item, planDate: placed.day, minutes: placed.minutes } : item
+    })
   for (const placed of state.byId.values()) {
     if (!beforeById.has(placed.item.id)) {
       after.push({ ...placed.item, planDate: placed.day, minutes: placed.minutes })
@@ -257,6 +313,12 @@ function finalize(input: ElasticInput, attempt: ReturnType<typeof runAttempt>): 
       notes.set(item.id, `顺延到 ${item.planDate}`)
     }
   }
+  for (const item of dropped) {
+    const old = beforeById.get(item.id)
+    // 被删项的原日期也算被这次调整触及;但它不在 after 里,不会生成缩短/顺延这类错觉说明
+    if (old) touched.add(old.planDate)
+    notes.set(item.id, '为重要任务让位，已删除（可让）')
+  }
   return {
     after,
     touchedDays: [...touched].sort(),
@@ -264,6 +326,7 @@ function finalize(input: ElasticInput, attempt: ReturnType<typeof runAttempt>): 
     shrinkMinutes,
     extendedTo,
     notes,
+    dropped,
   }
 }
 
@@ -272,9 +335,12 @@ export function planElasticAdjustment(input: ElasticInput): ElasticResult {
   const extendLimit = shiftDate(input.windowTo, AUTO_EXTEND_DAYS)
   for (;;) {
     const attempt = runAttempt(input, currentTo)
-    if (attempt.overflow.length === 0) return finalize(input, attempt)
+    if (attempt.overflow.length === 0) return finalize(input, attempt, [])
     const canExtend = input.autoExtend && currentTo < input.hardTo && currentTo < extendLimit
-    if (!canExtend) return finalize(input, attempt)
+    if (!canExtend) {
+      const finished = dropElasticToFit(input, attempt)
+      return finalize(input, finished.attempt, finished.dropped)
+    }
     currentTo = shiftDate(currentTo, 1)
   }
 }
@@ -378,8 +444,10 @@ export function buildElasticDemands(input: {
  * 定级:
  * - done/locked 永远固定;
  * - 复习节奏任务(回炉/模考/自测)固定:任何引擎都不得移动/缩小/删除,用户要点名走手工编辑;
- * - 用户本次明确「重要」> 明确「可让」> 弱科/窗口内里程碑默认保护 > 普通。
- * 只有用户话术能产生「可让」,系统不自行把任务判成低重要。
+ * - 用户本次明确「重要」> 明确「可让」> 阶段/弱科保护 > 可让 > 普通。
+ * 保护:弱科、窗口内里程碑、新学章节(learn)、冲刺期(priority>=2)的练习/复习;
+ * 可让:非冲刺期的练习/复习;其余普通。
+ * 阶段只能把任务抬成「保护」或降成「可让」,不会越过用户明示话术。
  */
 export function rankImportance(
   items: WindowSnapshotItem[],
@@ -396,6 +464,7 @@ export function rankImportance(
     }
   }
   const weak = new Set(input.weakSubjects)
+  const sprint = (item: WindowSnapshotItem) => (item.priority ?? 0) >= 2
   const tiers = new Map<number, Tier>()
   for (const item of items) {
     if (item.status === 'done' || item.locked === true || item.cadence) {
@@ -408,8 +477,15 @@ export function rankImportance(
       continue
     }
     const milestone = input.milestones.get(item.subject)
-    if (weak.has(item.subject) || (milestone != null && milestone <= input.windowTo)) {
+    const nearMilestone = milestone != null && milestone <= input.windowTo
+    const kind = item.chapterKind ?? null
+    if (weak.has(item.subject) || nearMilestone || kind === 'learn'
+      || (sprint(item) && (kind === 'practice' || kind === 'review'))) {
       tiers.set(item.id, 'protect')
+      continue
+    }
+    if (kind === 'practice' || kind === 'review') {
+      tiers.set(item.id, 'elastic')
       continue
     }
     tiers.set(item.id, 'normal')

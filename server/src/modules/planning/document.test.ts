@@ -245,3 +245,21 @@ test('mergeBrief: 面谈合并不会覆盖用户勾选的已掌握章节', () =>
   assert.deepEqual(merged.examSubjects[0].masteredChapters, ['math.limit'])
   assert.equal(merged.examSubjects[0].progress, '新进度')
 })
+
+test('preference: 截断 200 字并写入生成提示', () => {
+  const brief = normalizeBrief({ preference: '稳'.repeat(300) })
+  assert.equal(brief.preference?.length, 200)
+  assert.match(briefToPrompt({ ...EMPTY_BRIEF, preference: '稳妥保底' }), /考生偏好:稳妥保底/)
+  // 空串不输出行
+  assert.doesNotMatch(briefToPrompt({ ...EMPTY_BRIEF, preference: '' }), /考生偏好/)
+})
+
+test('preference: 只有偏好也算有内容的简报,面谈补写时空值不覆盖旧值', () => {
+  // 考生只答了「想稳一点」也要能落库、能进提示词,否则这条面谈结果的唯一新信息会被丢掉
+  assert.equal(briefIsEmpty(normalizeBrief({ preference: '稳妥保底' })), false)
+  assert.equal(briefIsEmpty(normalizeBrief({ preference: '' })), true)
+  // 与 summary 等标量同口径:补丁为空则保留旧值
+  const base = normalizeBrief({ preference: '稳妥保底' })
+  assert.equal(mergeBrief(base, normalizeBrief({})).preference, '稳妥保底')
+  assert.equal(mergeBrief(base, normalizeBrief({ preference: '冲刺优先' })).preference, '冲刺优先')
+})

@@ -385,6 +385,24 @@ test('profileInputSchema: checkpointExamDate 二次校验幂等(路由层已转�
   assert.equal(twice.checkpointExamLabel, '客观题')
 })
 
+test('profileInputSchema: checkpointExamDate 空串 = 显式清除,合法日期照旧,缺键仍是保留旧值', () => {
+  // 双日期清空动作:'' 走字面量分支,不参与「早于最终考试日」校验(它不是真实日期);
+  // 缺键仍是 undefined,由写入层保留旧值 —— 老客户端重填问卷不能把客观题日清掉
+  const base = { ...validPayload(), targetType: '法考' }
+  assert.equal(profileInputSchema.parse({ ...base, checkpointExamDate: '' }).checkpointExamDate, '')
+  const dated = profileInputSchema.parse({ ...base, checkpointExamDate: dayIso(30) }).checkpointExamDate
+  assert.ok(dated instanceof Date)
+  assert.equal(dated.toISOString().slice(0, 10), dayIso(30))
+  assert.equal(profileInputSchema.parse(base).checkpointExamDate, undefined)
+  // 只有精确的空串表示清除;纯空白仍按格式错误拒绝,避免「看起来像清除」的脏值混进来
+  assert.ok(hasErrorOn({ ...base, checkpointExamDate: '   ' }, 'checkpointExamDate'))
+  // 空串被接受后,日期分支的具体报错不能被 union 吞成「Invalid input」:客户端要据此提示
+  const expired = profileInputSchema.safeParse({ ...base, checkpointExamDate: dayIso(-10) })
+  assert.equal(expired.success, false)
+  assert.ok(!expired.success && expired.error.issues.some(
+    issue => String(issue.path[0]) === 'checkpointExamDate' && issue.message.includes('晚于今天')))
+})
+
 test('briefPatchSchema: 手工改口径时单双周标记不被剥离,非法值被挡下', () => {
   // 路由 schema 曾漏声明 weekParity —— Zod 默认剥掉未声明的键,接口看着 200,
   // 存进 briefJson 的占用却没有 parity,单双周课被当成每周都占

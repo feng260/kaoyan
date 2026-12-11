@@ -56,6 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.yanzhong.app.data.db.RepeatRule
 import com.yanzhong.app.data.db.TaskEntity
+import com.yanzhong.app.data.db.TaskStatus
 import com.yanzhong.app.data.plan.isServerPlanItem
 import com.yanzhong.app.ui.guide.GuideAnchor
 import com.yanzhong.app.ui.guide.GuideAnchors
@@ -321,7 +322,8 @@ fun HomeScreen(
                                 navController.navigate(Routes.FOCUS) { launchSingleTop = true }
                             },
                             onTaskClick = {
-                                if (it.isServerPlanItem()) {
+                                // 已完成计划项服务端拒删,仍去计划页查看;待办计划项打开只读弹层(删除/知道了)
+                                if (it.isServerPlanItem() && it.status == TaskStatus.DONE) {
                                     navController.navigate(Routes.PLAN) { launchSingleTop = true }
                                 } else {
                                     editingTask = it
@@ -508,7 +510,8 @@ fun HomeScreen(
                     navController.navigate(Routes.FOCUS) { launchSingleTop = true }
                 },
                 onTaskClick = {
-                    if (it.isServerPlanItem()) {
+                    // 已完成计划项服务端拒删,仍去计划页查看;待办计划项打开只读弹层(删除/知道了)
+                    if (it.isServerPlanItem() && it.status == TaskStatus.DONE) {
                         navController.navigate(Routes.PLAN) { launchSingleTop = true }
                     } else {
                         editingTask = it
@@ -610,7 +613,16 @@ fun HomeScreen(
             initial = editingTask,
             subjects = state.subjects,
             onSave = { vm.saveTask(it) },
-            onDelete = { vm.deleteTask(it) },
+            onDelete = { task ->
+                // 云端计划任务:删的是服务端计划项,失败时弹提示且本地任务保留
+                if (task.isServerPlanItem()) {
+                    vm.deletePlanTask(task) { message ->
+                        if (message != null) scope.launch { snackbarHostState.showSnackbar(message) }
+                    }
+                } else {
+                    vm.deleteTask(task)
+                }
+            },
             onDismiss = {
                 showTaskEditor = false
                 editingTask = null

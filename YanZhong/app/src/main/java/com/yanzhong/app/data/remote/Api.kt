@@ -212,9 +212,12 @@ data class ProfileReq(
     val availabilityConfirmed: Boolean = false,
     val commitmentsConfirmed: Boolean = false,
     /**
-     * 法考客观题日(YYYY-MM-DD)。
+     * 法考客观题日(YYYY-MM-DD)与展示标签。
+     *
+     * 三种语义:日期 = 设置;空串 = 用户显式清除(服务端把日期和标签一起置空);缺键 = 保留旧值。
      * 主 Json 开了 encodeDefaults,普通可空字段会被编码成 "checkpointExamDate": null,
-     * 而服务端 schema 是 optional string、拒收 null —— 所以缺省时必须整个键都不出现。
+     * 而服务端 schema 是 optional string、拒收 null —— 所以保留 @EncodeDefault(NEVER):
+     * null 时整个键都不出现;"" 与日期不同于默认值 null,照常编码成字符串。
      */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val checkpointExamDate: String? = null,
@@ -853,24 +856,82 @@ data class BriefCommitmentDto(
 @Serializable
 data class InterviewMessageDto(val role: String, val content: String)
 
-/** POST /plans/interview 请求体。[force] 为 true 时即使轮次不够也强制收尾产出简报 */
+/**
+ * POST /plans/interview 请求体。[force] 为 true 时即使轮次不够也强制收尾产出简报。
+ *
+ * [memory] 是早期对话折成的摘要。服务端以「请求里有没有这个键」区分新旧客户端：
+ * 新客户端每轮都发（首轮是空串，空串也要真的发出去），拿到的响应才会带 memory/foldedCount；
+ * null 表示完全不启用记忆，所以缺省时必须整键省略（主 Json 开了 encodeDefaults）。
+ * [briefDraft] 是上一轮响应返回的 PlanBrief JSON 草案，原样带回让服务端叠在档案底稿上。
+ */
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 data class InterviewReq(
     val messages: List<InterviewMessageDto> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val memory: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val briefDraft: String? = null,
     val force: Boolean = false
 )
 
-/** 面谈一轮的结果。[done] 为 true 表示 AI 认为信息够了，[brief] 随之给出 */
+/**
+ * 面谈一轮的结果。[done] 为 true 表示 AI 认为信息够了，[brief] 随之给出（正常情况下每轮都带）。
+ * [memory]/[foldedCount]/[context] 只有带 memory 字段的新客户端才拿得到，旧服务端为 null。
+ */
 @Serializable
 data class InterviewResp(
     val reply: String = "",
     val options: List<String> = emptyList(),
     val done: Boolean = false,
     val brief: PlanBriefDto? = null,
+    /** 归一化 PlanBrief JSON 草案，下一轮放进 InterviewReq.briefDraft */
+    val briefDraft: String? = null,
+    /** 更新后的摘要记忆 */
+    val memory: String? = null,
+    /** 本次从请求消息列表里折进摘要的条数（客户端游标增量） */
+    val foldedCount: Int? = null,
+    /** 上下文占用估算，记忆面板据此展示胶囊与明细 */
+    val context: InterviewContextDto? = null,
     /** 服务端判定档案未就绪:客户端据此切回「填写备考档案」阶段，给用户可点击的出口 */
     val needProfile: Boolean = false,
     val usage: UsageSummaryDto? = null,
     val serverTime: Long = 0
+)
+
+/** 面谈上下文占用估算（服务端按字符估算 tokens，percent 标注「约」） */
+@Serializable
+data class InterviewContextDto(
+    val usedTokens: Int = 0,
+    val budgetTokens: Int = 0,
+    val percent: Int = 0,
+    val breakdown: InterviewContextBreakdownDto = InterviewContextBreakdownDto(),
+    /** 摘要记忆的字符数（脚注「摘要 M/800 字」） */
+    val memoryChars: Int = 0
+)
+
+/** 上下文按来源拆分：系统提示词 / 备考档案与目标 / 摘要记忆 / 最近对话 */
+@Serializable
+data class InterviewContextBreakdownDto(
+    val systemPrompt: Int = 0, val profile: Int = 0, val memory: Int = 0, val messages: Int = 0
+)
+
+/** POST /plans/interview/compress：手动把早期对话折进摘要。memory 语义同 InterviewReq（空串也发） */
+@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+data class InterviewCompressReq(
+    val messages: List<InterviewMessageDto> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val memory: String? = null
+)
+
+/**
+ * 手动压缩的结果。[foldedCount] 为 0 表示没有可折叠内容（保留最近 4 条），不是失败；
+ * 真有可折内容却摘要失败时服务端回 502 INTERVIEW_COMPRESS_FAILED，客户端保留原记忆后重试。
+ */
+@Serializable
+data class InterviewCompressResp(
+    val memory: String = "",
+    val foldedCount: Int = 0,
+    val context: InterviewContextDto? = null,
+    val usage: UsageSummaryDto? = null
 )
 
 /**
@@ -1130,6 +1191,14 @@ interface YanzhongApi {
      */
     @POST("api/v1/plans/interview")
     suspend fun interview(@Body body: InterviewReq): InterviewResp
+
+    /**
+     * 手动压缩面谈记忆：把较早的消息折进摘要（服务端保留最近 4 条），返回更新后的
+     * memory/foldedCount/context。没有可折叠内容时 foldedCount=0 且不调模型；
+     * 摘要失败回 502 INTERVIEW_COMPRESS_FAILED，调用方保留原记忆后提示重试。
+     */
+    @POST("api/v1/plans/interview/compress")
+    suspend fun compressInterview(@Body body: InterviewCompressReq): InterviewCompressResp
 
     /**
      * 课表图片识别：把单双周课表转成每周固定占用，返回结果供用户在问卷里核对。

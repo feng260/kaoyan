@@ -694,10 +694,8 @@ private fun AgendaSlotHeader(slot: AgendaSlot) {
 internal data class PlanItemBadgeSpec(val text: String, val emphasized: Boolean)
 
 /** 任务卡徽标组合:章节类型(学习/练习/复习/回顾)+ 复习节奏(回炉/模考/自测);旧计划/脏数据返回空 */
-internal fun planItemBadges(item: PlanItemDto): List<PlanItemBadgeSpec> = listOfNotNull(
-    chapterKindLabel(item.chapterKind, item.mastered)?.let { PlanItemBadgeSpec(it, emphasized = false) },
-    cadenceLabel(item.cadence)?.let { PlanItemBadgeSpec(it, emphasized = true) }
-)
+internal fun planItemBadges(item: PlanItemDto): List<PlanItemBadgeSpec> =
+    planTaskBadges(item.chapterKind, item.mastered, item.cadence)
 
 /** 单条计划:勾选与编辑拆成两个触达区,锁定的任务带锁图标 */
 @Composable
@@ -798,9 +796,9 @@ private fun AgendaTaskRow(
     }
 }
 
-/** 任务卡上的小徽标:类型走中性色(已掌握再弱化一档),复习节奏走主色提示「固定任务」 */
+/** 任务卡上的小徽标:类型走中性色(已掌握再弱化一档),复习节奏走主色提示「固定任务」;首页任务行复用 */
 @Composable
-private fun PlanItemBadge(text: String, emphasized: Boolean = false, weakened: Boolean = false) {
+internal fun PlanItemBadge(text: String, emphasized: Boolean = false, weakened: Boolean = false) {
     val container = if (emphasized) MaterialTheme.colorScheme.primaryContainer
     else MaterialTheme.colorScheme.surfaceVariant
     val content = when {

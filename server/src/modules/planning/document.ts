@@ -141,6 +141,8 @@ export interface PlanBrief {
   termWeekOneStart?: string
   /** 按日期区间覆盖平时作息;旧简报没有这一段时沿用 availability */
   periods?: BriefPeriod[]
+  /** 收尾前征求的计划倾向/学习方式（≤200 字）；空串=未问 */
+  preference?: string
   availabilityConfirmed: boolean
   commitmentsConfirmed: boolean
 }
@@ -157,6 +159,7 @@ export const EMPTY_BRIEF: PlanBrief = {
   fixedCommitments: [],
   termWeekOneStart: '',
   periods: [],
+  preference: '',
   availabilityConfirmed: false,
   commitmentsConfirmed: false,
 }
@@ -414,6 +417,7 @@ export function normalizeBrief(raw: any): PlanBrief {
     fixedCommitments: normalizeCommitments(raw.fixedCommitments),
     termWeekOneStart: isoDay(raw.termWeekOneStart),
     periods: normalizePeriods(raw.periods),
+    preference: str(raw.preference, 200),
     availabilityConfirmed: raw.availabilityConfirmed === true,
     commitmentsConfirmed: raw.commitmentsConfirmed === true,
   }
@@ -483,6 +487,7 @@ export function mergeBrief(base: PlanBrief, patch: PlanBrief): PlanBrief {
       .sort((a, b) => a.start.localeCompare(b.start)),
     // 补丁为空(老客户端、或面谈没问这一项)时保留旧锚点,别把用户填过的开学周清掉
     termWeekOneStart: String(patch.termWeekOneStart ?? '').trim() || String(base.termWeekOneStart ?? '').trim(),
+    preference: mergeText(base.preference ?? '', patch.preference ?? ''),
     availabilityConfirmed: base.availabilityConfirmed || patch.availabilityConfirmed,
     commitmentsConfirmed: base.commitmentsConfirmed || patch.commitmentsConfirmed,
   }
@@ -514,6 +519,7 @@ export function briefIsEmpty(brief: PlanBrief): boolean {
     && brief.fixedCommitments.length === 0
     && !brief.termWeekOneStart
     && (brief.periods ?? []).length === 0
+    && !brief.preference
 }
 
 type BriefSchedule = Pick<PlanBrief, 'availability' | 'fixedCommitments' | 'termWeekOneStart'> & { periods?: BriefPeriod[] }
@@ -649,6 +655,7 @@ export function briefToPrompt(brief: PlanBrief): string {
   if (brief.focus.length) lines.push(`需要重点倾斜:${brief.focus.join(';')}`)
   if (brief.materials.length) lines.push(`资料情况:${brief.materials.join(';')}`)
   if (brief.notes.length) lines.push(`其它补充:${brief.notes.join(';')}`)
+  if (brief.preference) lines.push(`考生偏好:${brief.preference}`)
   if (brief.examSubjects.length) lines.push(`正式考试科目与逐科事实:${JSON.stringify(brief.examSubjects)}`)
   if (brief.termWeekOneStart) lines.push(`校历第 1 周:${brief.termWeekOneStart},单双周按此推算`)
   if (brief.availability.length) lines.push(`平时真实空闲时段:${JSON.stringify(brief.availability)}`)

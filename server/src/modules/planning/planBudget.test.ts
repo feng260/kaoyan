@@ -114,6 +114,36 @@ test('buildPlanOverview: blockedDates 让封锁日的容量与日上限归零,�
   assert.equal(legacy.budget.effectiveCapacityMinutes, 2000)
 })
 
+test('buildPlanOverview: 阶段容量与预算同口径(封锁日为 0)', () => {
+  const plan = { title: 't', version: 1, startDate: '2026-11-03', examDate: '2026-11-06', status: 'draft' }
+  const stages = [{ name: '基础', startDate: '2026-11-03', endDate: '2026-11-05' }]
+  const budget = buildPlanBudget(brief(), new Date('2026-11-03T00:00:00.000Z'), new Date('2026-11-06T00:00:00.000Z'), { blockedDates: ['2026-11-04'] })
+  const overview = buildPlanOverview(plan, brief(), stages, [], budget, { blockedDates: ['2026-11-04'] })
+  const capacityFromDays = overview.days.filter(day => day.date !== '2026-11-04')
+    .reduce((sum, day) => sum + day.capacityMinutes, 0)
+  assert.equal(capacityFromDays, budget.capacityMinutes)
+  assert.equal(overview.stages[0].targetMinutes, budget.targetMinutes)
+  assert.equal(overview.days.find(day => day.date === '2026-11-04')!.capacityMinutes, 0)
+})
+
+test('buildPlanOverview: 阶段容量跳过封锁日,阶段目标按可学天数摊分', () => {
+  const plan = { title: 't', version: 1, startDate: '2026-11-02', examDate: '2026-11-09', status: 'draft' }
+  const stages = [
+    { name: '基础', startDate: '2026-11-02', endDate: '2026-11-03' }, // 11-03 封锁 → 只剩 1 个可学日
+    { name: '强化', startDate: '2026-11-04', endDate: '2026-11-08' }, // 5 个可学日
+  ]
+  const budget = buildPlanBudget(brief(), new Date('2026-11-02T00:00:00.000Z'), new Date('2026-11-09T00:00:00.000Z'), { blockedDates: ['2026-11-03'] })
+  assert.equal(budget.capacityMinutes, 6 * 240)
+  const overview = buildPlanOverview(plan, brief(), stages, [], budget, { blockedDates: ['2026-11-03'] })
+  // 阶段容量按可学天数算 240 : 1200 = 1 : 5,目标 1000 摊成 166 + 833
+  // (旧口径把封锁日算进基础阶段容量 480 : 1200,基础阶段会虚高到 285)
+  assert.equal(overview.stages[0].targetMinutes, 166)
+  assert.equal(overview.stages[1].targetMinutes, 833)
+  const stageTargets = overview.stages.reduce((sum, stage) => sum + stage.targetMinutes, 0)
+  assert.ok(stageTargets <= budget.targetMinutes, `阶段目标合计 ${stageTargets} 超过预算 ${budget.targetMinutes}`)
+  assert.equal(overview.days.find(day => day.date === '2026-11-03')!.capacityMinutes, 0)
+})
+
 test('briefHash 对展示字段不敏感,对排课事实敏感', () => {
   const base = briefHash(brief(), '2026-11-13')
   assert.equal(base, briefHash(brief({ summary: '换了一句画像', goals: ['新目标'], notes: ['备注'] }), '2026-11-13'))
@@ -127,6 +157,34 @@ test('capacityByWeekday 返回 7 项平均净空闲', () => {
   assert.equal(capacity.length, 7)
   assert.deepEqual(capacity.map(item => item.weekday), [1, 2, 3, 4, 5, 6, 7])
   assert.ok(capacity.every(item => item.minutes === 240))
+})
+
+test('capacityByWeekday: 封锁日不计入每周平均', () => {
+  const monday = new Date('2026-11-02T00:00:00.000Z') // 周一
+  const wednesday = new Date('2026-11-04T00:00:00.000Z')
+  const blockedDate = '2026-11-03' // 周二
+  const normal = capacityByWeekday(brief(), monday, new Date('2026-11-09T00:00:00.000Z'))
+  const blocked = capacityByWeekday(brief(), monday, wednesday, { blockedDates: [blockedDate] })
+  assert.equal(normal.find(day => day.weekday === 2)!.minutes, 240)
+  assert.equal(blocked.find(day => day.weekday === 2)!.minutes, 0)
+  assert.notEqual(normal.find(day => day.weekday === 2)!.minutes, blocked.find(day => day.weekday === 2)!.minutes)
+})
+
+test('capacityByWeekday: 封锁日从分母里剔除,同星期仍有可学日时平均值不被拉低', () => {
+  // 9 天窗口里有两个周二(11-03 封锁、11-10 正常)。把封锁日当作 0 参与平均会得到 120,
+  // 正确口径是只按剩下的那个周二算,仍应是 240 —— 封锁日既不进分子也不进分母
+  const capacity = capacityByWeekday(
+    brief(),
+    new Date('2026-11-02T00:00:00.000Z'),
+    new Date('2026-11-11T00:00:00.000Z'),
+    { blockedDates: ['2026-11-03'] },
+  )
+  assert.equal(capacity.find(day => day.weekday === 2)!.minutes, 240)
+  // 其余星期不受影响
+  assert.deepEqual(
+    capacity.filter(day => day.weekday !== 2).map(day => day.minutes),
+    [240, 240, 240, 240, 240, 240],
+  )
 })
 
 test('buildPlanOverview:逐日负荷、逐科差额与预算警告', () => {
@@ -233,6 +291,16 @@ test('canonicalBrief: 无 parity 的占用排在有 parity 的同键占用之前
   const list = JSON.parse(canonical).fixedCommitments as Array<{ weekParity?: string }>
   assert.equal(list[0].weekParity, undefined)
   assert.equal(list[1].weekParity, 'odd')
+})
+
+test('canonicalBrief: preference 为空不进哈希,非空才变化', () => {
+  const base = brief()
+  assert.equal(canonicalBrief(base, '2026-12-20'), canonicalBrief(brief(), '2026-12-20'))
+  const withPref = brief({ preference: '稳妥优先' })
+  assert.notEqual(canonicalBrief(withPref, '2026-12-20'), canonicalBrief(base, '2026-12-20'))
+  // 空串与缺省等价:键一旦出现在旧简报里,线上已有计划的调整单指纹会集体失效
+  assert.equal(canonicalBrief(brief({ preference: '' }), '2026-12-20'), canonicalBrief(base, '2026-12-20'))
+  assert.ok(!canonicalBrief(base, '2026-12-20').includes('preference'))
 })
 
 test('briefHash: 空 masteredChapters 不改变哈希,非空才参与且与顺序无关', () => {

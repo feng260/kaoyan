@@ -356,6 +356,31 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { repo.deleteTask(task) }
     }
 
+    /**
+     * 首页删除云端计划任务:走服务端 `DELETE /plans/items/:id`,成功后用返回的计划重投影。
+     * 失败时不动本地数据(任务仍在列表里),把可读的失败原因交给调用方弹 snackbar。
+     */
+    fun deletePlanTask(task: TaskEntity, onResult: (String?) -> Unit = {}) {
+        val itemId = task.planItemId ?: return
+        viewModelScope.launch {
+            val account = TokenStore.currentAccountGuid()
+            if (account.isNullOrBlank()) {
+                onResult("登录已过期，请重新登录")
+                return@launch
+            }
+            try {
+                val plan = ApiClient.api().deletePlanItem(itemId).plan
+                    ?: error("服务端未返回计划")
+                repo.applyPlanProjection(plan, account, uiState.value.focusMinutes)
+                onResult(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onResult("删除失败（${(e as? retrofit2.HttpException)?.code() ?: "网络"}），请稍后再试")
+            }
+        }
+    }
+
     /** 批量录入今日待办:多行文本一行一条,按关键词自动归科目;返回实际新增条数(供 UI 提示) */
     suspend fun batchInsertTasks(text: String): Int = repo.batchInsertTasks(text)
 

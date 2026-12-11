@@ -1,14 +1,14 @@
 import { datesBetween, diffSnapshots, shiftDate, type AdjustmentChange, type AdjustmentTier, type WindowSnapshotItem } from './adjust'
+import type { Tier } from './elasticAdjust'
 import type { PlanBrief } from './document'
 
 /**
  * 多方案引擎:容量不够时不再只给一句「排不下」,而是给出几条可比较、可量化的处理方式。
  *
- * 四类方案按推荐顺序产出:
+ * 三类方案按推荐顺序产出:
  *   compress       能全做完,只是每条短一点、部分顺延几天
  *   spill          任务一条不少,但溢出的部分挪到窗口之后(最多 14 天)
  *   drop           删掉最不重要的几条,其余原样
- *   lower_target   把本期目标整体调低,档案里的剩余量与里程碑一起下调
  *
  * 所有方案都是纯函数产物:after 是完整快照,确认后由 syncWindowItems 写库;
  * 锁定项与已完成项在每条方案里都必须原样保留。
@@ -17,7 +17,7 @@ import type { PlanBrief } from './document'
 export const OPTION_MIN_MINUTES = 15
 const OPTION_STEP_MINUTES = 5
 const SPILL_MAX_DAYS = 14
-const MAX_OPTIONS = 4
+const MAX_OPTIONS = 3
 
 export interface AdjustmentImpact {
   affectedDays: number
@@ -34,7 +34,7 @@ export interface AdjustmentImpact {
 }
 
 export interface AdjustmentOption {
-  id: 'compress' | 'spill' | 'drop' | 'lower_target' | 'manual'
+  id: 'compress' | 'spill' | 'drop' | 'manual'
   label: string
   summary: string
   tier: AdjustmentTier
@@ -42,8 +42,6 @@ export interface AdjustmentOption {
   after: WindowSnapshotItem[]
   changes: AdjustmentChange[]
   impact: AdjustmentImpact
-  /** lower_target 专用:确认后要写回档案的 brief JSON */
-  profileAfter?: string
   /**
    * 用户明确没空的时段(按天,分钟);确认落库时交给时段重排,
    * 保证任务(含保护项)不会又被排回没空的时间。
@@ -64,6 +62,8 @@ export interface BuildOptionsInput {
   brief: PlanBrief
   intentKind: string
   weakSubjects?: string[]
+  /** 任务档位;缺省按 normal 处理,保护/固定任务不会被方案卡缩短或删除 */
+  tiers?: Map<number, Tier>
 }
 
 interface Parts {
@@ -90,6 +90,16 @@ function totalMinutes(items: WindowSnapshotItem[]): number {
 
 function roundStep(minutes: number): number {
   return Math.max(OPTION_MIN_MINUTES, Math.round(minutes / OPTION_STEP_MINUTES) * OPTION_STEP_MINUTES)
+}
+
+const tierOf = (input: BuildOptionsInput, id: number): Tier => input.tiers?.get(id) ?? 'normal'
+const tierRankForShrink: Record<Tier, number> = { elastic: 0, normal: 1, protect: 2, fixed: 3 }
+
+/** 方案卡的缩时下限:可让最多缩一半,普通最多缩 25%,保护/固定不缩 */
+function shrinkFloor(tier: Tier, minutes: number): number {
+  if (tier === 'elastic') return Math.max(OPTION_MIN_MINUTES, roundStep(minutes * 0.5))
+  if (tier === 'normal') return Math.max(OPTION_MIN_MINUTES, roundStep(minutes * 0.75))
+  return minutes
 }
 
 function sortByDateId(items: WindowSnapshotItem[]): WindowSnapshotItem[] {
@@ -210,7 +220,6 @@ function option(
   input: BuildOptionsInput,
   before: WindowSnapshotItem[],
   after: WindowSnapshotItem[],
-  profileAfter?: string,
 ): AdjustmentOption | null {
   const sorted = sortByDateId(after)
   const changes = diffSnapshots(before, sorted)
@@ -220,26 +229,37 @@ function option(
     after: sorted,
     changes,
     impact: buildImpact(input, before, sorted, changes),
-    ...(profileAfter ? { profileAfter } : {}),
   }
 }
 
-/** 压缩:总量够就只缩短，日期不够就顺延；锁定项与完成项原样保留 */
+/** 压缩:先缩可让、再缩普通,保护/固定任务不缩;日期不够就顺延;锁定项与完成项原样保留 */
 function buildCompress(input: BuildOptionsInput, parts: Parts, free: Map<string, number>): AdjustmentOption | null {
   if (parts.open.length === 0) return null
   const totalFree = sumMap(free)
   const totalOpen = totalMinutes(parts.open)
   if (totalFree <= 0 || totalOpen <= 0) return null
-  let scale = totalFree >= totalOpen ? 1 : totalFree / totalOpen
-  let minutesById = new Map<number, number>()
-  for (let guard = 0; guard < 20; guard++) {
-    minutesById = new Map(parts.open.map(item => [item.id, scale >= 1 ? item.minutes : roundStep(item.minutes * scale)]))
-    const total = [...minutesById.values()].reduce((sum, value) => sum + value, 0)
-    if (total <= totalFree) break
-    scale *= 0.9
+  const minutesById = new Map(parts.open.map(item => [item.id, item.minutes]))
+  const excess = totalOpen - totalFree
+  if (excess > 0) {
+    // 按档位缩:可让(下限 50%)→ 普通(下限 75%);分钟数大的先缩,保护/固定永不缩
+    let remaining = excess
+    const candidates = [...parts.open]
+      .filter(item => ['elastic', 'normal'].includes(tierOf(input, item.id)))
+      .sort((a, b) =>
+        tierRankForShrink[tierOf(input, a.id)] - tierRankForShrink[tierOf(input, b.id)]
+        || b.minutes - a.minutes || a.id - b.id)
+    for (const item of candidates) {
+      if (remaining <= 0) break
+      const floor = shrinkFloor(tierOf(input, item.id), item.minutes)
+      const cut = Math.min(item.minutes - floor, remaining)
+      if (cut <= 0) continue
+      const next = Math.max(floor, roundStep(item.minutes - cut))
+      minutesById.set(item.id, next)
+      remaining -= item.minutes - next
+    }
+    // 可让/普通都缩到下限仍然超容量:保护任务不缩,压缩方案不可行
+    if (remaining > 0) return null
   }
-  const planned = [...minutesById.values()].reduce((sum, value) => sum + value, 0)
-  if (planned > totalFree) return null
   const days = datesBetween(input.windowFrom, input.windowTo)
   const placed = placeGreedy(parts.open, new Map(free), days, minutesById)
   if (!placed) return null
@@ -262,7 +282,12 @@ function buildSpill(input: BuildOptionsInput, parts: Parts, free: Map<string, nu
   const milestones = milestoneOf(input.brief)
   const placed: WindowSnapshotItem[] = []
   let moved = 0
-  for (const item of sortByDateId(parts.open)) {
+  // 争抢原日期容量时按保护 → 普通 → 可让处理:保护任务先保住原日期,可让任务最先外溢;
+  // 同档位按日期、id;里程碑 ceiling 逻辑保持不变
+  const ordered = [...parts.open].sort((a, b) =>
+    tierRankForShrink[tierOf(input, b.id)] - tierRankForShrink[tierOf(input, a.id)]
+    || a.planDate.localeCompare(b.planDate) || a.id - b.id)
+  for (const item of ordered) {
     const milestone = milestones.get(item.subject)
     const ceiling = milestone && item.planDate <= milestone.date ? milestone.date : null
     if ((free.get(item.planDate) ?? 0) >= item.minutes) {
@@ -285,30 +310,19 @@ function buildSpill(input: BuildOptionsInput, parts: Parts, free: Map<string, nu
 
 const DROP_ORDER_LABEL = '删掉最不影响目标的几条任务'
 
-/** 删减:按天删最少的低优先级项;锁定项与弱科尽量保留 */
+/** 删减:按档位删最少项;可让先删、普通次之,保护/固定永不删 */
 function buildDrop(input: BuildOptionsInput, parts: Parts, free: Map<string, number>): AdjustmentOption | null {
   if (parts.open.length === 0) return null
-  const weak = new Set(input.weakSubjects ?? [])
-  const milestones = milestoneOf(input.brief)
+  const rank = (value: WindowSnapshotItem) => tierRankForShrink[tierOf(input, value.id)]
   const dropped = new Set<number>()
   for (const day of datesBetween(input.windowFrom, input.windowTo)) {
     const available = free.get(day) ?? 0
     const onDay = parts.open.filter(item => item.planDate === day)
     let load = onDay.reduce((sum, item) => sum + item.minutes, 0)
     if (load <= available) continue
-    const ordered = [...onDay].sort((a, b) => {
-      const weakA = weak.has(a.subject) ? 1 : 0
-      const weakB = weak.has(b.subject) ? 1 : 0
-      if (weakA !== weakB) return weakA - weakB
-      const priorityA = a.priority ?? 0
-      const priorityB = b.priority ?? 0
-      if (priorityA !== priorityB) return priorityB - priorityA
-      const milestoneA = milestones.has(a.subject) ? 1 : 0
-      const milestoneB = milestones.has(b.subject) ? 1 : 0
-      if (milestoneA !== milestoneB) return milestoneA - milestoneB
-      if (a.planDate !== b.planDate) return b.planDate.localeCompare(a.planDate)
-      return (b.sortOrder ?? 0) - (a.sortOrder ?? 0) || b.id - a.id
-    })
+    const ordered = [...onDay]
+      .filter(value => tierOf(input, value.id) !== 'fixed' && tierOf(input, value.id) !== 'protect')
+      .sort((a, b) => rank(a) - rank(b) || b.minutes - a.minutes || a.id - b.id)
     for (const item of ordered) {
       if (load <= available) break
       dropped.add(item.id)
@@ -318,10 +332,13 @@ function buildDrop(input: BuildOptionsInput, parts: Parts, free: Map<string, num
   if (dropped.size === 0) return null
   const kept = parts.open.filter(item => !dropped.has(item.id))
   const after = [...parts.done, ...parts.locked, ...kept]
-  // 删光了 open 项仍然超容量,说明是锁定/已完成项与新课表冲突,删任务解决不了
-  const loads = new Map<string, number>()
-  for (const item of after) loads.set(item.planDate, (loads.get(item.planDate) ?? 0) + item.minutes)
-  for (const [day, load] of loads) {
+  // 删完仍有某天超容量(典型:剩余保护任务本身就放不下)时方案不可行,继续报容量不足;
+  // 锁定/已完成/复习节奏与新课表冲突同样被这条兜底拦下
+  const afterLoads = new Map<string, number>()
+  for (const item of after) {
+    afterLoads.set(item.planDate, (afterLoads.get(item.planDate) ?? 0) + item.minutes)
+  }
+  for (const [day, load] of afterLoads) {
     if (load > capacityOfDay(input, day)) return null
   }
   return option('drop', '删减部分任务',
@@ -329,79 +346,9 @@ function buildDrop(input: BuildOptionsInput, parts: Parts, free: Map<string, num
     'L2', input, input.before, after)
 }
 
-function cloneBrief(brief: PlanBrief): PlanBrief {
-  return JSON.parse(JSON.stringify(brief)) as PlanBrief
-}
-
-/** 调低目标:按科目比例削减剩余量,再从后往前删/缩任务,档案一起改 */
-function buildLowerTarget(
-  input: BuildOptionsInput,
-  parts: Parts,
-  free: Map<string, number>,
-  compress: AdjustmentOption | null,
-  spill: AdjustmentOption | null,
-): AdjustmentOption | null {
-  if (input.intentKind !== 'reduce_capacity' && input.intentKind !== 'change_commitment') return null
-  // 只有前面的方案不够用时才建议动目标:压缩/顺延都可行且压缩不压出里程碑风险,就没必要下调目标
-  const needed = compress === null || spill === null || compress.impact.milestoneRiskCount > 0
-  if (!needed) return null
-  const totalFree = sumMap(free)
-  const totalOpen = totalMinutes(parts.open)
-  if (totalOpen <= totalFree) return null
-  const excess = totalOpen - totalFree
-  const brief = cloneBrief(input.brief)
-  const openBySubject = new Map<string, number>()
-  for (const item of parts.open) openBySubject.set(item.subject, (openBySubject.get(item.subject) ?? 0) + item.minutes)
-  const reducedBySubject = new Map<string, number>()
-  for (const subject of brief.examSubjects) {
-    const openMinutes = openBySubject.get(subject.name) ?? 0
-    if (openMinutes <= 0) continue
-    const cut = Math.min(subject.remainingMinutes, Math.round(excess * openMinutes / Math.max(1, totalOpen)))
-    if (cut <= 0) continue
-    subject.remainingMinutes = Math.max(0, subject.remainingMinutes - cut)
-    subject.milestoneMinutes = Math.min(subject.milestoneMinutes, subject.remainingMinutes)
-    reducedBySubject.set(subject.name, cut)
-  }
-
-  const removed: number[] = []
-  let remaining = totalOpen
-  const ordered = [...parts.open].sort((a, b) =>
-    b.planDate.localeCompare(a.planDate) || (b.sortOrder ?? 0) - (a.sortOrder ?? 0) || b.id - a.id)
-  for (const item of ordered) {
-    if (remaining <= totalFree) break
-    removed.push(item.id)
-    remaining -= item.minutes
-  }
-  if (removed.length === 0) return null
-  const removedSet = new Set(removed)
-  const kept = parts.open.filter(item => !removedSet.has(item.id))
-  const days = datesBetween(input.windowFrom, input.windowTo)
-  const placed = placeGreedy(kept, new Map(free), days)
-  if (!placed) return null
-
-  // 按实际删掉的分钟数再校正一次档案,保证「档案剩余量 = 计划里还排着的量」不会越调越乱
-  const removedBySubject = new Map<string, number>()
-  for (const item of parts.open) {
-    if (!removedSet.has(item.id)) continue
-    removedBySubject.set(item.subject, (removedBySubject.get(item.subject) ?? 0) + item.minutes)
-  }
-  for (const subject of brief.examSubjects) {
-    const gone = removedBySubject.get(subject.name) ?? 0
-    if (gone <= 0) continue
-    const already = reducedBySubject.get(subject.name) ?? 0
-    const extra = Math.max(0, gone - already)
-    subject.remainingMinutes = Math.max(0, subject.remainingMinutes - extra)
-    subject.milestoneMinutes = Math.min(subject.milestoneMinutes, subject.remainingMinutes)
-  }
-  const after = [...parts.done, ...parts.locked, ...placed]
-  return option('lower_target', '调低本期目标',
-    `本期目标下调 ${excess} 分钟,减少 ${removed.length} 项任务,档案里的剩余量同步调整`,
-    'L2', input, input.before, after, JSON.stringify(brief))
-}
-
 /**
- * 产出可行方案,顺序固定为 compress → spill → drop → lower_target。
- * 只保留 changes 非空且去重后不重复的方案,最多 4 条。
+ * 产出可行方案,顺序固定为 compress → spill → drop。
+ * 只保留 changes 非空且去重后不重复的方案,最多 3 条。
  */
 export function buildAdjustmentOptions(input: BuildOptionsInput): AdjustmentOption[] {
   const parts = partsOf(input.before)
@@ -409,8 +356,7 @@ export function buildAdjustmentOptions(input: BuildOptionsInput): AdjustmentOpti
   const compress = buildCompress(input, parts, new Map(free))
   const spill = buildSpill(input, parts, new Map(free))
   const drop = buildDrop(input, parts, new Map(free))
-  const lower = buildLowerTarget(input, parts, new Map(free), compress, spill)
-  const candidates = [compress, spill, drop, lower].filter((item): item is AdjustmentOption => item !== null)
+  const candidates = [compress, spill, drop].filter((item): item is AdjustmentOption => item !== null)
   const seen = new Set<string>()
   const result: AdjustmentOption[] = []
   for (const candidate of candidates) {

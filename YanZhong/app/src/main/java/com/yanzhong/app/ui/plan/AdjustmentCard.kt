@@ -41,6 +41,19 @@ internal fun chapterKindLabel(kind: String?, mastered: Boolean = false): String?
         else -> null
     }
 
+/**
+ * 计划任务徽标组合:章节类型(学习/练习/复习/回顾)+ 复习节奏(回炉/模考/自测)。
+ * 首页任务行与计划页共用同一口径;旧计划/脏数据返回空列表,不打标签也不崩。
+ */
+internal fun planTaskBadges(
+    chapterKind: String?,
+    mastered: Boolean,
+    cadence: String?
+): List<PlanItemBadgeSpec> = listOfNotNull(
+    chapterKindLabel(chapterKind, mastered)?.let { PlanItemBadgeSpec(it, emphasized = false) },
+    cadenceLabel(cadence)?.let { PlanItemBadgeSpec(it, emphasized = true) },
+)
+
 /** 单条变动的一行描述,如「挪动 · 数学 · 09-30 → 10-01」;带节奏/章节时在动作后追加 */
 internal fun adjustmentChangeLine(change: AdjustmentChangeDto): String {
     val subject = change.subject.ifBlank { "任务" }

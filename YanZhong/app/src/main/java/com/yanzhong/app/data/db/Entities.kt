@@ -111,6 +111,14 @@ data class TaskEntity(
     val planSlot: String? = null,
     /** 服务端编译的开始时刻 HH:mm,今日列表据此按时间轴排序 */
     val planStartTime: String? = null,
+    /** 服务端计划项投影:章节展示串「章节名 · 轮次」;手工任务为空 */
+    val planChapter: String? = null,
+    /** 服务端计划项投影:章节类型 learn/practice/review;手工任务为空 */
+    val planChapterKind: String? = null,
+    /** 服务端计划项投影:生成任务时章节是否已掌握(展示口径「回顾」);手工任务恒 false */
+    @ColumnInfo(defaultValue = "0") val planMastered: Boolean = false,
+    /** 服务端计划项投影:复习节奏 weekly/mock/selftest;普通任务为空 */
+    val planCadence: String? = null,
     @ColumnInfo(defaultValue = "") val clientGuid: String = "",
     @ColumnInfo(defaultValue = "0") val updatedAt: Long = 0,
     @ColumnInfo(defaultValue = "1") val dirty: Boolean = true

@@ -156,13 +156,33 @@ const examSubjectsSchema = z.preprocess(
     .default([]),
 )
 
+/**
+ * 客观题日期:合法日期走 examDateSchema 的完整管线(格式/真实日期/晚于今天/三年上限 + Date 幂等预处理),
+ * 额外接受空串表示「用户显式清除客观题日」(写入层把日期与标签一起置空)。
+ * union 默认只会把失败报成「Invalid input」,这里把日期分支的具体原因带回来,
+ * 档案表单的字段错误与生成前的 INVALID_CHECKPOINT_DATE 才能说清问题在哪(格式不对还是已过期)。
+ */
+const checkpointExamDateSchema = z.union([examDateSchema, z.literal('')], {
+  error: issue => {
+    const branches: unknown[] = Array.isArray(issue.errors) ? issue.errors : []
+    const firstBranch = branches[0]
+    const branch: unknown[] = Array.isArray(firstBranch) ? firstBranch : []
+    const first = branch[0]
+    const reason = first && typeof first === 'object' && 'message' in first && typeof first.message === 'string'
+      ? first.message
+      : ''
+    return reason || '考试日期格式应为 YYYY-MM-DD'
+  },
+})
+
 export const profileInputSchema = z.object({
   targetType: z.enum(SUPPORTED_TARGET_TYPES).default('考研'),
   examDate: examDateSchema,
   // 双考试日期(法考):examDate 始终是最终考试日(主观题),checkpoint 是客观题日。
   // 走 examDateSchema 同一管线(格式/真实日期/晚于今天/三年上限 + Date 幂等预处理);
-  // 省略 = 老客户端没提供,写入层保留旧值,不能凭空清掉已确认的客观题日
-  checkpointExamDate: examDateSchema.optional(),
+  // 省略 = 老客户端没提供,写入层保留旧值,不能凭空清掉已确认的客观题日;
+  // 空串 = 用户显式清除,写入层把日期与标签一起置空(只有精确空串,空白串仍按格式错误拒绝)
+  checkpointExamDate: checkpointExamDateSchema.optional(),
   checkpointExamLabel: z.string().trim().max(16, '客观题标签最多 16 个字').optional(),
   // 每日容量以课表净空闲为准,问卷不再收「每天投入多少分钟」;字段保留以兼容旧数据,传了仍校验范围
   dailyMinutes: z
@@ -200,7 +220,8 @@ export const profileInputSchema = z.object({
   // checkpoint 必须严格早于最终考试日:客观题日之后还有主观题冲刺阶段,
   // 相等或更晚会让「阶段在客观题日结束、之后只排主观题」的生成约束自相矛盾。
   // zod v4 在字段级校验失败时仍会执行对象级检查、且失败字段保留原始入参,
-  // 所以先确认两边都已成功转成 Date,格式错误交给各自的字段级错误去报
+  // 所以先确认两边都已成功转成 Date,格式错误交给各自的字段级错误去报。
+  // 空串是「显式清除」而不是日期,不参与先后比较,同样在这里跳过
   const checkpoint = value.checkpointExamDate
   const exam = value.examDate
   if (!(checkpoint instanceof Date) || !(exam instanceof Date)) return

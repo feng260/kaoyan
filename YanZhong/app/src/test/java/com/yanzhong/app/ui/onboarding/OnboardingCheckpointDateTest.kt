@@ -84,4 +84,16 @@ class OnboardingCheckpointDateTest {
         assertTrue(encoded, encoded.contains("\"checkpointExamDate\":\"2027-09-20\""))
         assertTrue(encoded, encoded.contains("\"checkpointExamLabel\":\"客观题\""))
     }
+
+    @Test
+    fun profileReqSendsExplicitClearAsEmptyStrings() {
+        // 清除语义:服务端把精确空串当「用户清除」,缺键则是「保留旧值」。
+        // EncodeDefault.NEVER 只省略与默认值(null)相同的值,空串必须真正发出去。
+        val encoded = encodeJson.encodeToString(
+            ProfileReq.serializer(),
+            req(checkpoint = "", label = "")
+        )
+        assertTrue(encoded, encoded.contains("\"checkpointExamDate\":\"\""))
+        assertTrue(encoded, encoded.contains("\"checkpointExamLabel\":\"\""))
+    }
 }

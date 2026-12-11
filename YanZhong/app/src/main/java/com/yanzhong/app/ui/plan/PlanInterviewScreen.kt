@@ -151,6 +151,17 @@ fun PlanInterviewScreen(
             if (!fullscreen && state.phase == InterviewPhase.CHATTING) {
                 val answered = state.messages.count { it.role == "user" }
                 if (answered > 0) StatusPill("已答 $answered 轮", PillTone.NEUTRAL)
+                // ADJUST 对话不走记忆折叠(不产生摘要、不折叠),BUILD 才显示记忆胶囊
+                if (state.mode == InterviewMode.BUILD) {
+                    state.contextStats?.let { stats ->
+                        if (answered > 0) Spacer(Modifier.width(6.dp))
+                        StatusPill(
+                            text = memoryChipLabel(stats) ?: "记忆",
+                            tone = PillTone.NEUTRAL,
+                            modifier = Modifier.clickable(onClick = vm::openMemorySheet),
+                        )
+                    }
+                }
             }
         }
         if (state.phase == InterviewPhase.CHATTING && state.mode == InterviewMode.BUILD) {
@@ -191,6 +202,19 @@ fun PlanInterviewScreen(
                         bottom = padding.calculateBottomPadding(),
                     )
                 } else {
+                // 服务端自动折叠后给一条非持久提示:点开面板看明细,点一次即消失(不进对话历史)
+                if (state.mode == InterviewMode.BUILD) {
+                    state.memoryNotice?.let { n ->
+                        Text(
+                            "已把较早的 $n 条对话收进记忆 · 查看",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(onClick = { vm.openMemorySheet(); vm.dismissMemoryNotice() })
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(state.messages.size) { index ->
@@ -316,7 +340,7 @@ fun PlanInterviewScreen(
                                     enabled = !state.busy,
                                     singleLine = false,
                                     maxLines = 4,
-                                    placeholder = if (state.done) "还有要纠正的内容？" else "回答面谈问题",
+                                    placeholder = if (state.done) "还有要纠正的内容？" else "回答，也可以说说你的想法",
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(onClick = { vm.send(input); input = "" },
@@ -383,6 +407,23 @@ fun PlanInterviewScreen(
                 byFeature = state.usageByFeature,
                 quota = state.todayQuota,
                 onDismiss = vm::dismissUsageSheet
+            )
+        }
+        // ADJUST 不消耗记忆,面板只在 BUILD 打开。压缩在飞时也允许关闭:
+        // Material3 的 ModalBottomSheet 会先收起再回调 onDismissRequest,no-op 反而留下「已隐藏但还挂着」的面板;
+        // 聊天输入已被 busy(含 compressing)挡住,压缩结果照常写回 state,重开面板即可看到。
+        if (state.showMemorySheet && state.mode == InterviewMode.BUILD) {
+            InterviewMemorySheet(
+                stats = state.contextStats,
+                foldedCount = state.foldedCount,
+                memoryChars = state.contextStats?.memoryChars ?: (state.memory?.length ?: 0),
+                compressing = state.compressing,
+                // 服务端压缩保留最近 4 条:未折叠消息不多于 4 条时没有可折内容
+                canCompress = (state.messages.size - state.foldedCount) > 4 && !state.busy,
+                onCompress = vm::compressMemory,
+                onDismiss = vm::dismissMemorySheet,
+                inputTokens = state.turnUsage?.promptTokens,
+                memoryError = state.memoryError,
             )
         }
         state.lockedConflict?.let { message ->

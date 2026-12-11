@@ -52,6 +52,22 @@ class AdjustRouteTest {
     }
 
     @Test
+    fun adjustResumePriority() {
+        assertEquals("draft", adjustResumeAction(hasDraft = true, jobId = "job-1"))
+        assertEquals("job", adjustResumeAction(hasDraft = false, jobId = "job-1"))
+        assertEquals("chat", adjustResumeAction(hasDraft = false, jobId = null))
+        assertEquals("chat", adjustResumeAction(hasDraft = false, jobId = ""))
+    }
+
+    @Test
+    fun newRouteReasonsHaveCopy() {
+        assertEquals("去档案更新固定占用", routeActionLabel("profile_setup", "commitment"))
+        assertEquals("去口径调整目标", routeActionLabel("brief_sheet", "scope"))
+        assertTrue(routeCardText("profile_setup", "commitment").orEmpty().contains("重新排方案"))
+        assertTrue(routeCardText("brief_sheet", "scope").orEmpty().contains("重新排方案"))
+    }
+
+    @Test
     fun `调整会话生成中显示进度条不依赖done`() {
         // confirmBrief → startGeneration 之后仍是 CHATTING 且 done=false:进度条必须可见
         assertTrue(shouldShowChatGenerationStrip(InterviewPhase.CHATTING, generating = true, progress = 0))

@@ -565,13 +565,17 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
                 // 走到这一步就已经把科目、空闲和占用逐条看过并确认了,面谈不用再复问同一批问题
                 availabilityConfirmed = true,
                 commitmentsConfirmed = true,
-                // 只有法考才有客观题日;没填时两个键都不出现(服务端拒收 null,靠 EncodeDefault 保证)
-                checkpointExamDate = s.checkpointExamDate.trim()
-                    .takeIf { s.targetType == CHECKPOINT_TARGET_TYPE && it.isNotEmpty() },
+                // 客观题日的三种语义:日期 = 设置;空串 = 用户显式清除(服务端把日期和标签一起置空);
+                // 缺键 = 保留服务端旧值。所以这里恒发字符串 —— 非法考也发空串,
+                // 切目标后历史残留的客观题日才不会在下次切回法考时复活。
+                // （ProfileReq 的字段是 "String? = null + EncodeDefault(NEVER)":null 才省略键,
+                //   空串与日期都不同于默认值,照常序列化。）
+                checkpointExamDate = if (s.targetType == CHECKPOINT_TARGET_TYPE) s.checkpointExamDate.trim() else "",
                 checkpointExamLabel = if (s.targetType == CHECKPOINT_TARGET_TYPE && s.checkpointExamDate.isNotBlank()) {
                     CHECKPOINT_EXAM_LABEL
                 } else {
-                    null
+                    // 日期清空/非目标时也显式发空串,服务端据此把展示标签一并清掉
+                    ""
                 }
             )
             runCatching { ApiClient.api().putProfile(body) }.fold({ saved ->

@@ -111,6 +111,33 @@ test('rankImportance: 标题与日期限定只命中对应任务', () => {
   assert.equal(tiers.get(1), 'normal')
   assert.equal(tiers.get(2), 'elastic')
 })
+
+test('rankImportance: 冲刺期练习/复习保护,基础期练习可让,新学章节始终保护', () => {
+  const tiers = rankImportance([
+    item(1, { chapterKind: 'practice', priority: 2 }),
+    item(2, { chapterKind: 'review', priority: 2 }),
+    item(3, { chapterKind: 'practice', priority: 0 }),
+    item(4, { chapterKind: 'review', priority: 1 }),
+    item(5, { chapterKind: 'learn', priority: 0 }),
+  ], { hints: [], weakSubjects: [], milestones: new Map(), windowTo: '2026-11-14' })
+  assert.equal(tiers.get(1), 'protect')
+  assert.equal(tiers.get(2), 'protect')
+  assert.equal(tiers.get(3), 'elastic')
+  assert.equal(tiers.get(4), 'elastic')
+  assert.equal(tiers.get(5), 'protect')
+})
+
+test('rankImportance: 用户明示优先于阶段规则', () => {
+  const tiers = rankImportance([
+    item(1, { chapterKind: 'practice', priority: 2 }),
+    item(2, { chapterKind: 'learn', priority: 0 }),
+  ], {
+    hints: [{ subject: '数学', level: 'elastic' }], weakSubjects: [], milestones: new Map(), windowTo: '2026-11-14',
+  })
+  assert.equal(tiers.get(1), 'elastic') // 冲刺期也可以被用户点名可让
+  assert.equal(tiers.get(2), 'elastic')
+})
+
 const mk = (id: number, day: string, minutes = 60, patch: Partial<WindowSnapshotItem> = {}) =>
   item(id, { planDate: day, minutes, ...patch })
 const tiersOf = (...entries: Array<[number, Tier]>) => new Map<number, Tier>(entries)
@@ -198,4 +225,128 @@ test('弹性:里程碑前的科目任务不会被推到里程碑之后', () => {
   })
   assert.equal(result.overflow.length, 1)
   assert.equal(result.after.find(i => i.id === 1)!.planDate, '2026-11-11')
+})
+
+test('planElasticAdjustment: 装不下时只删可让任务,保护任务不动', () => {
+  // 计划 brief 原文任务 1 为 120 分钟:11-11 容量 120、任务 3 占 60 后,120 分钟的保护任务
+  // 在任何实现下都放不下("删掉任务 2"也无法腾出 120→180 的容量),断言与引擎无解;
+  // 这里按语义把任务 1 修为 60 分钟,保住「删可让、保护不动」的场景。
+  const before = [
+    item(1, { planDate: '2026-11-10', minutes: 60, chapterKind: 'learn' }),
+    item(2, { planDate: '2026-11-10', minutes: 120, chapterKind: 'practice' }),
+    item(3, { planDate: '2026-11-11', minutes: 60, chapterKind: 'learn' }),
+  ]
+  const capacity = new Map([['2026-11-10', 0], ['2026-11-11', 120]])
+  const tiers = new Map<number, Tier>([[1, 'protect'], [2, 'elastic'], [3, 'protect']])
+  const result = planElasticAdjustment({
+    before, tiers,
+    demands: [
+      { id: 1, earliest: '2026-11-10', reason: 'unavailable' },
+      { id: 2, earliest: '2026-11-10', reason: 'unavailable' },
+    ],
+    capacity: day => capacity.get(day) ?? 0,
+    today: '2026-11-10', windowTo: '2026-11-11', hardTo: '2026-11-11',
+    autoExtend: false, milestones: new Map(),
+  })
+  assert.deepEqual(result.dropped.map(value => value.id), [2])
+  assert.equal(result.overflow.length, 0)
+  assert.ok(result.after.some(value => value.id === 1))
+  assert.ok(!result.after.some(value => value.id === 2))
+  assert.match(result.notes.get(2) ?? '', /让位/)
+})
+
+test('planElasticAdjustment: 没有可让任务时不删任何东西', () => {
+  const before = [item(1, { planDate: '2026-11-10', minutes: 60, chapterKind: 'learn' })]
+  const result = planElasticAdjustment({
+    before, tiers: new Map([[1, 'protect']]),
+    demands: [{ id: 1, earliest: '2026-11-10', reason: 'unavailable' }],
+    capacity: () => 0, today: '2026-11-10', windowTo: '2026-11-10', hardTo: '2026-11-10',
+    autoExtend: false, milestones: new Map(),
+  })
+  assert.equal(result.dropped.length, 0)
+  assert.equal(result.overflow.length, 1)
+})
+
+test('planElasticAdjustment: 已排下的可让任务也按分钟数优先让位,只删到放得下为止', () => {
+  const before = [
+    item(1, { planDate: '2026-11-10', minutes: 200, chapterKind: 'practice' }),
+    item(2, { planDate: '2026-11-10', minutes: 120, chapterKind: 'practice' }),
+  ]
+  const result = planElasticAdjustment({
+    before, tiers: new Map<number, Tier>([[1, 'elastic'], [2, 'elastic']]),
+    demands: [
+      { id: 1, earliest: '2026-11-10', reason: 'unavailable' },
+      { id: 2, earliest: '2026-11-10', reason: 'unavailable' },
+    ],
+    capacity: capacityOf({ '2026-11-10': 0, '2026-11-11': 120 }),
+    today: '2026-11-10', windowTo: '2026-11-11', hardTo: '2026-11-11',
+    autoExtend: false, milestones: new Map(),
+  })
+  assert.deepEqual(result.dropped.map(value => value.id), [1])
+  assert.equal(result.overflow.length, 0)
+  assert.ok(!result.after.some(value => value.id === 1))
+  assert.equal(result.after.find(value => value.id === 2)!.minutes, 120)
+  assert.match(result.notes.get(1) ?? '', /让位/)
+})
+
+test('planElasticAdjustment: 事件只波及 A 日时不删未波及日 B 的可让任务', () => {
+  // 回归:11-10 没空时,11-12 上与本事件无关的可让任务不得被删来给 11-10 让位(规范 §3.3)
+  const before = [
+    mk(1, '2026-11-10', 120, { chapterKind: 'learn' }),
+    mk(2, '2026-11-12', 120, { chapterKind: 'practice' }),
+  ]
+  const result = planElasticAdjustment({
+    before, tiers: tiersOf([1, 'protect'], [2, 'elastic']),
+    demands: [{ id: 1, earliest: '2026-11-10', reason: 'unavailable' }],
+    capacity: capacityOf({ '2026-11-10': 0, '2026-11-11': 0, '2026-11-12': 120 }),
+    today: '2026-11-10', windowTo: '2026-11-12', hardTo: '2026-11-12', autoExtend: false, milestones: new Map(),
+  })
+  assert.deepEqual(result.dropped, [])
+  // 溢出照常上报,保护任务不被删,未波及日的可让任务原样保留
+  assert.deepEqual(result.overflow.map(value => value.id), [1])
+  assert.deepEqual(result.after.find(value => value.id === 2), before[1])
+  assert.deepEqual(result.touchedDays, [])
+})
+
+test('planElasticAdjustment: 只能修好一部分溢出时整体回退,不半删', () => {
+  // 删掉 3 号只让 1 号排进去、2 号仍溢出:必须整体回退,不能留下删一半的半成品方案
+  const before = [
+    mk(1, '2026-11-10', 120, { chapterKind: 'learn' }),
+    mk(2, '2026-11-10', 120, { chapterKind: 'learn' }),
+    mk(3, '2026-11-10', 300, { chapterKind: 'practice' }),
+  ]
+  const result = planElasticAdjustment({
+    before, tiers: tiersOf([1, 'protect'], [2, 'protect'], [3, 'elastic']),
+    demands: [
+      { id: 1, earliest: '2026-11-10', reason: 'unavailable' },
+      { id: 2, earliest: '2026-11-10', reason: 'unavailable' },
+    ],
+    capacity: capacityOf({ '2026-11-10': 200 }),
+    today: '2026-11-10', windowTo: '2026-11-10', hardTo: '2026-11-10', autoExtend: false, milestones: new Map(),
+  })
+  assert.deepEqual(result.dropped, [])
+  assert.deepEqual(result.overflow.map(value => value.id), [1, 2])
+  assert.deepEqual(result.after.find(value => value.id === 3), before[2])
+  assert.deepEqual(result.touchedDays, [])
+})
+
+test('planElasticAdjustment: 被删项的原日期计入 touchedDays,且不生成缩短/顺延说明', () => {
+  const before = [
+    mk(1, '2026-11-10', 60, { chapterKind: 'learn' }),
+    mk(2, '2026-11-10', 120, { chapterKind: 'practice' }),
+  ]
+  const result = planElasticAdjustment({
+    before, tiers: tiersOf([1, 'protect'], [2, 'elastic']),
+    demands: [{ id: 1, earliest: '2026-11-10', reason: 'unavailable' }],
+    capacity: capacityOf({ '2026-11-10': 60, '2026-11-11': 0 }),
+    today: '2026-11-10', windowTo: '2026-11-11', hardTo: '2026-11-11', autoExtend: false, milestones: new Map(),
+  })
+  assert.deepEqual(result.dropped.map(value => value.id), [2])
+  // 被删的是 11-10 的可让任务:该日被调整触及,必须进 touchedDays,确认窗口才能覆盖
+  assert.deepEqual(result.touchedDays, ['2026-11-10'])
+  assert.match(result.notes.get(2) ?? '', /让位/)
+  // 被删项只留「让位」说明,不得再出现缩短/顺延这类错觉说明
+  assert.doesNotMatch(result.notes.get(2) ?? '', /缩短|顺延/)
+  assert.equal(result.shrinkMinutes, 0)
+  assert.deepEqual(result.after.find(value => value.id === 1), before[0])
 })

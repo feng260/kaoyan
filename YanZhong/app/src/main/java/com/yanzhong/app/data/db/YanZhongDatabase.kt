@@ -20,7 +20,7 @@ import java.time.ZonedDateTime
         MonthlyReviewEntity::class,
         SyncTombstoneEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class YanZhongDatabase : RoomDatabase() {
@@ -70,6 +70,7 @@ abstract class YanZhongDatabase : RoomDatabase() {
                 MIGRATION_6_7,
                 MIGRATION_7_8,
                 MIGRATION_8_9,
+                MIGRATION_9_10,
             )
             .addCallback(object : Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -195,6 +196,16 @@ abstract class YanZhongDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE task ADD COLUMN planSlot TEXT")
                 db.execSQL("ALTER TABLE task ADD COLUMN planStartTime TEXT")
+            }
+        }
+
+        /** v10:首页 Room 投影携带章节/节奏徽标;存量任务留空。 */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE task ADD COLUMN planChapter TEXT")
+                db.execSQL("ALTER TABLE task ADD COLUMN planChapterKind TEXT")
+                db.execSQL("ALTER TABLE task ADD COLUMN planMastered INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE task ADD COLUMN planCadence TEXT")
             }
         }
 

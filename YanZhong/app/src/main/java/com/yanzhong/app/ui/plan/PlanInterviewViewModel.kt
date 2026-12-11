@@ -13,6 +13,8 @@ import com.yanzhong.app.data.remote.ApiClient
 import com.yanzhong.app.data.remote.BriefSubjectPatch
 import com.yanzhong.app.data.remote.ClarifyOptionDto
 import com.yanzhong.app.data.remote.GeneratePlanReq
+import com.yanzhong.app.data.remote.InterviewCompressReq
+import com.yanzhong.app.data.remote.InterviewContextDto
 import com.yanzhong.app.data.remote.InterviewMessageDto
 import com.yanzhong.app.data.remote.InterviewReq
 import com.yanzhong.app.data.remote.PatchBriefReq
@@ -67,7 +69,7 @@ data class InterviewUiState(
     val adjustment: AdjustmentDto? = null,
     /** 结构性变化的路由(l2/profile_setup/brief_sheet);null 或 l2 不显示路由卡 */
     val route: String? = null,
-    /** 路由原因(exam_date/availability/subjects/mastered):决定卡片文案与按钮 */
+    /** 路由原因(exam_date/availability/subjects/commitment/mastered/scope):决定卡片文案与按钮 */
     val routeReason: String? = null,
     val activeCompared: Boolean = false,
     /** 异步生成的进度(0–100);null 表示还没开始或已结束 */
@@ -101,6 +103,22 @@ data class InterviewUiState(
     val draftOverview: PlanOverviewDto? = null,
     /** 最近一轮 AI 对话的 token 消耗;null 表示旧服务端或还没有结果 */
     val turnUsage: UsageSummaryDto? = null,
+    /** 已折叠早期对话的摘要记忆;null=旧服务端/还没拿到过,空串=新客户端首轮(服务端据此启用折叠) */
+    val memory: String? = null,
+    /** 本地 messages 里已经折进摘要的前缀条数:发送时 drop 掉,避免同一批对话重复进模型 */
+    val foldedCount: Int = 0,
+    /** 上一轮服务端返回的 PlanBrief JSON 草案:下一轮原样带回,结构化事实不随折叠丢失 */
+    val briefDraft: String? = null,
+    /** 上下文占用估算(记忆面板);不持久化——恢复会话后等下一轮响应重新计算 */
+    val contextStats: InterviewContextDto? = null,
+    /** 「面谈记忆」面板是否展开 */
+    val showMemorySheet: Boolean = false,
+    /** 手动压缩进行中:面板按钮转圈并禁用 */
+    val compressing: Boolean = false,
+    /** 自动折叠的提示条数(>0 才提示「已把较早的 N 条对话收进记忆」);非持久,不写入消息历史 */
+    val memoryNotice: Int? = null,
+    /** 手动压缩失败的提示:只显示在记忆面板里(压缩按钮就是重试),不占用对话轮次的 [error] */
+    val memoryError: String? = null,
     /** 今日累计 AI 用量(进入会话与每轮后刷新) */
     val todayUsage: UsageSummaryDto? = null,
     /** 本月累计与按功能分项:用量弹层用 */
@@ -115,7 +133,10 @@ data class InterviewUiState(
     /** 最近一次生成(异步或同步回退)的 token 消耗:草稿预览展示 */
     val jobUsage: UsageSummaryDto? = null
 ) {
-    val busy: Boolean get() = sending || generating || confirming || briefLoading || selectingOption
+    // compressing 也算忙:压缩在飞的时候再发一轮消息,服务端按旧游标折叠,
+    // 本地会把同一批对话重复折进摘要(fold cursor 错位),所以必须互斥。
+    val busy: Boolean
+        get() = sending || generating || confirming || briefLoading || selectingOption || compressing
     val canGenerate: Boolean get() = phase == InterviewPhase.CHATTING && done && !busy
     val canConfirm: Boolean get() = phase == InterviewPhase.DRAFT && plan?.status == "draft" && !busy
 }
@@ -133,6 +154,10 @@ private data class InterviewSessionSnapshot(
     val options: List<String> = emptyList(),
     val done: Boolean = false,
     val brief: PlanBriefDto? = null,
+    /** 已折叠摘要、折叠游标与上一轮草案:不恢复的话续上的会话会忘掉记忆、把已折叠的对话再送一遍 */
+    val memory: String? = null,
+    val foldedCount: Int = 0,
+    val briefDraft: String? = null,
     val mode: InterviewMode = InterviewMode.BUILD,
     /** 已生成但还没确认的草稿：退出后重进直接回到草稿预览，不用再点一次「生成」 */
     val plan: PlanDto? = null,
@@ -193,10 +218,23 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
             monthUsage = _ui.value.monthUsage,
             usageByFeature = _ui.value.usageByFeature,
             todayQuota = _ui.value.todayQuota,
+            // 上下文估算不落盘:同一进程内重建 UI 时沿用已刷到的占用,等下一轮响应再刷新
+            contextStats = _ui.value.contextStats,
             // 档案在会话开始时已读好;恢复会话时不必再拉一次,副标题继续显示目标与双日期
             profile = fresh.profile ?: _ui.value.profile
         )
     }
+
+    /**
+     * 把存档里的记忆游标/草案带进恢复出的状态。
+     * 每个 saved != null 的分支都要套一层:漏一处,那次恢复的会话就会忘记摘要、把已折叠的对话再发一遍。
+     */
+    private fun InterviewUiState.withMemory(saved: InterviewSessionSnapshot?): InterviewUiState =
+        if (saved == null) this else copy(
+            memory = saved.memory,
+            foldedCount = saved.foldedCount,
+            briefDraft = saved.briefDraft
+        )
 
     fun beginSession(
         profileJustSaved: Boolean = false,
@@ -254,7 +292,8 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
                 setSessionUi(InterviewUiState(phase = InterviewPhase.DRAFT, mode = mode,
                     messages = saved?.messages ?: emptyList(),
                     options = saved?.options ?: emptyList(),
-                    done = saved?.done ?: true, brief = saved?.brief, plan = recoveredDraft))
+                    done = saved?.done ?: true, brief = saved?.brief, plan = recoveredDraft)
+                    .withMemory(saved))
                 runCatching { ApiClient.api().getActivePlan().plan }.onSuccess { active ->
                     _ui.update { it.copy(activePlan = active, activeCompared = true) }
                 }
@@ -262,9 +301,22 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (mode == InterviewMode.ADJUST) {
+                // 恢复优先级:存档里的草稿 → 直接回到草稿预览;生成任务还在跑 → 续看进度;
+                // 否则回到对话。路由卡确认后会在 ADJUST 里发起 8–30 分钟的生成,进度恢复与 BUILD 共用一份逻辑。
+                val action = adjustResumeAction(saved?.plan?.status == "draft", saved?.jobId)
+                if (action == "draft" && saved?.plan != null) {
+                    setSessionUi(InterviewUiState(phase = InterviewPhase.DRAFT, mode = mode,
+                        messages = saved.messages, options = saved.options, done = saved.done,
+                        brief = saved.brief, plan = saved.plan).withMemory(saved))
+                    // 与 generate() 对齐:草稿预览顶部要显示与生效计划的今日对比
+                    loadActiveComparison()
+                    loadDraftOverview(saved.plan.id)
+                    return@launch
+                }
+                if (action == "job" && saved != null && resumePendingJob(saved, mode)) return@launch
                 if (saved != null) {
                     setSessionUi(InterviewUiState(phase = InterviewPhase.CHATTING, mode = mode,
-                        messages = saved.messages, activePlan = activePlan))
+                        messages = saved.messages, activePlan = activePlan).withMemory(saved))
                     // 存档停在「刚发完、AI 还没回」:补发一次
                     if (saved.messages.last().role == "user") adjust(saved.messages.last().content)
                 } else {
@@ -286,7 +338,7 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
                     // 上次已经生成过草稿:直接恢复到草稿预览，不用再点一次「生成」
                     setSessionUi(InterviewUiState(phase = InterviewPhase.DRAFT, mode = mode,
                         messages = saved.messages, options = saved.options, done = saved.done,
-                        brief = saved.brief, plan = draft))
+                        brief = saved.brief, plan = draft).withMemory(saved))
                     // 与 generate() 对齐:草稿预览顶部要显示与生效计划的今日对比
                     runCatching { ApiClient.api().getActivePlan().plan }.onSuccess { active ->
                         _ui.update { it.copy(activePlan = active, activeCompared = true) }
@@ -295,28 +347,10 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 // 上次已发起异步生成但还没回来:接着看进度,而不是让考生再点一次「生成」
-                val pendingJob = saved.jobId?.takeIf { it.isNotBlank() }
-                if (pendingJob != null) {
-                    val restoredEta = if (saved.etaFrom in 8..30 && saved.etaTo in saved.etaFrom..30) {
-                        saved.etaFrom..saved.etaTo
-                    } else {
-                        runCatching { ApiClient.api().getPlanBrief() }.getOrNull()
-                            ?.let { horizonDaysFrom(it.profile.examDate)?.let(::etaRange) }
-                    }
-                    setSessionUi(InterviewUiState(phase = InterviewPhase.CHATTING, mode = mode,
-                        messages = saved.messages, options = saved.options, done = saved.done,
-                        brief = saved.brief, generating = true, progress = 0,
-                        progressMessage = "正在恢复生成进度…",
-                        etaMinutes = restoredEta,
-                        generationStartedAt = saved.generationStartedAt ?: System.currentTimeMillis()))
-                    startElapsedTicker()
-                    activeJobId = pendingJob
-                    watchGeneration(pendingJob)
-                    pollGeneration(pendingJob)
-                    return@launch
-                }
+                if (resumePendingJob(saved, mode)) return@launch
                 setSessionUi(InterviewUiState(phase = InterviewPhase.CHATTING, mode = mode,
-                    messages = saved.messages, options = saved.options, done = saved.done, brief = saved.brief))
+                    messages = saved.messages, options = saved.options, done = saved.done,
+                    brief = saved.brief).withMemory(saved))
                 // 存档停在"考生刚发完、AI 还没回"：补问一次，否则续上也没得可点
                 if (saved.messages.last().role == "user") advance()
                 return@launch
@@ -658,6 +692,32 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
         persist()
     }
 
+    /**
+     * 恢复存档里仍在跑的异步生成任务:接着看原任务进度,而不是重新生成一份。
+     * BUILD 与 ADJUST 共用;没有任务(jobId 为空)时返回 false,由调用方继续各自的恢复分支。
+     */
+    private suspend fun resumePendingJob(saved: InterviewSessionSnapshot, mode: InterviewMode): Boolean {
+        val pendingJob = saved.jobId?.takeIf { it.isNotBlank() } ?: return false
+        // 存档里的 ETA 合理就沿用;旧存档没有就按考期重算,进度条的预计耗时不留白
+        val restoredEta = if (saved.etaFrom in 8..30 && saved.etaTo in saved.etaFrom..30) {
+            saved.etaFrom..saved.etaTo
+        } else {
+            runCatching { ApiClient.api().getPlanBrief() }.getOrNull()
+                ?.let { horizonDaysFrom(it.profile.examDate)?.let(::etaRange) }
+        }
+        setSessionUi(InterviewUiState(phase = InterviewPhase.CHATTING, mode = mode,
+            messages = saved.messages, options = saved.options, done = saved.done,
+            brief = saved.brief, generating = true, progress = 0,
+            progressMessage = "正在恢复生成进度…", etaMinutes = restoredEta,
+            generationStartedAt = saved.generationStartedAt ?: System.currentTimeMillis())
+            .withMemory(saved))
+        startElapsedTicker()
+        activeJobId = pendingJob
+        watchGeneration(pendingJob)
+        pollGeneration(pendingJob)
+        return true
+    }
+
     /** WS 推送优先:进度变化即时可见;连不上时下面的轮询仍然兜底 */
     private fun watchGeneration(jobId: String) {
         val container = getApplication<Application>() as? YanZhongApp ?: return
@@ -857,6 +917,56 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissQuotaDialog() { _ui.update { it.copy(quotaExhausted = false) } }
 
+    /** 打开面板即视为看过上一次压缩结果/错误,旧提示不再占位 */
+    fun openMemorySheet() { _ui.update { it.copy(showMemorySheet = true, memoryError = null) } }
+
+    fun dismissMemorySheet() { _ui.update { it.copy(showMemorySheet = false) } }
+
+    /** 自动折叠提示条只点一次就该消失;它不是消息,不进对话历史 */
+    fun dismissMemoryNotice() { _ui.update { it.copy(memoryNotice = null) } }
+
+    /**
+     * 手动压缩早期对话:把除最近 4 条外的消息交给服务端折进摘要。
+     * 成功才前移游标并更新摘要/占用;失败(含摘要模型抖动)保留原状态,只在面板内提示重试——
+     * 绝不写对话轮次的 [InterviewUiState.error](那条的「重试」是重发一轮,对压缩没有意义)。
+     * 额度耗尽(402)走现有 quota 弹层,给签到/填 Key 的出路。
+     */
+    fun compressMemory() {
+        val s = _ui.value
+        if (s.compressing || s.busy) return
+        viewModelScope.launch {
+            _ui.update { it.copy(compressing = true, memoryError = null) }
+            val toSend = interviewMessagesToSend(s.messages, s.foldedCount)
+            runCatching {
+                ApiClient.aiApi().compressInterview(
+                    InterviewCompressReq(messages = toSend, memory = s.memory ?: ""))
+            }.fold({ resp ->
+                _ui.update {
+                    it.copy(
+                        compressing = false,
+                        // 没有可折叠内容时服务端回空串:保留旧摘要,不能被空串覆盖掉
+                        memory = resp.memory.ifBlank { it.memory },
+                        foldedCount = it.foldedCount + resp.foldedCount,
+                        contextStats = resp.context ?: it.contextStats,
+                        turnUsage = resp.usage ?: it.turnUsage,
+                        // 手动压缩不亮「已把较早对话收进记忆」提示条:面板里已经反映了变化,
+                        // 聊天区那条提示只留给 advance() 里的自动折叠
+                        memoryError = null,
+                    )
+                }
+                persist()
+            }, { e ->
+                if (e.planServerError()?.isQuotaExhausted() == true) {
+                    _ui.update { it.copy(compressing = false, quotaExhausted = true) }
+                } else {
+                    _ui.update {
+                        it.copy(compressing = false, memoryError = "压缩失败(${e.userMessage()})，稍后再试")
+                    }
+                }
+            })
+        }
+    }
+
     /** 今日/本月用量是辅助信息:失败静默,不影响对话 */
     private suspend fun refreshUsage() {
         val usage = runCatching { ApiClient.api().getAiUsage(deviceUtcOffsetMinutes()) }.getOrNull() ?: return
@@ -868,19 +978,33 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun advance() {
         _ui.update { it.copy(sending = true, error = null) }
-        val snapshot = _ui.value.messages
-        runCatching { ApiClient.aiApi().interview(InterviewReq(messages = snapshot)) }.fold({ resp ->
+        val s = _ui.value
+        val snapshot = s.messages
+        // 已折进摘要的前缀不再重发;超过 200 条只取最近 200 条(服务端 schema 上限,摘要反复失败时的安全网)。
+        // memory 总是发送(首轮空串):服务端以「带不带这个键」区分新旧客户端,新客户端才启用折叠。
+        val toSend = interviewMessagesToSend(snapshot, s.foldedCount)
+        runCatching {
+            ApiClient.aiApi().interview(
+                InterviewReq(messages = toSend, memory = s.memory ?: "", briefDraft = s.briefDraft))
+        }.fold({ resp ->
             if (resp.needProfile) {
                 // 服务端判定档案未就绪(F4):切回补档案阶段,渲染「填写备考档案」按钮。
                 // 不再让用户对着一句纯文本打转——那是报告里点名的功能性死循环。
                 _ui.update { it.copy(phase = InterviewPhase.NEED_PROFILE, sending = false) }
                 return
             }
+            val folded = resp.foldedCount ?: 0
             _ui.update {
                 it.copy(messages = snapshot + InterviewMessageDto("assistant", resp.reply),
                     options = if (resp.done) emptyList() else resp.options,
                     // 中途也保留 brief：顶部副标题要显示「已确认了什么」
                     done = resp.done, brief = resp.brief ?: it.brief, sending = false,
+                    // 折叠游标只增不减:服务端说折了几条,本地就往前挪几条
+                    memory = resp.memory ?: it.memory,
+                    foldedCount = it.foldedCount + folded,
+                    briefDraft = resp.briefDraft ?: it.briefDraft,
+                    contextStats = resp.context ?: it.contextStats,
+                    memoryNotice = folded.takeIf { n -> n > 0 } ?: it.memoryNotice,
                     turnUsage = resp.usage)
             }
             persist()
@@ -906,6 +1030,7 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
         if (s.messages.isEmpty()) return
         session.save(InterviewSessionSnapshot(accountGuid = accountGuid, messages = s.messages,
             options = s.options, done = s.done, brief = s.brief, mode = s.mode, plan = s.plan,
+            memory = s.memory, foldedCount = s.foldedCount, briefDraft = s.briefDraft,
             jobId = activeJobId, generationStartedAt = s.generationStartedAt,
             etaFrom = s.etaMinutes?.first ?: 0, etaTo = s.etaMinutes?.last ?: 0))
     }
@@ -934,6 +1059,16 @@ internal fun horizonDaysFrom(examDate: String?, today: LocalDate = LocalDate.now
 }
 
 /**
+ * ADJUST 会话的恢复优先级:存档里的草稿 > 还在跑的生成任务 > 普通对话。
+ * 空串 jobId 与 null 等价(旧存档没有任务),免得恢复出一段空的生成进度。
+ */
+internal fun adjustResumeAction(hasDraft: Boolean, jobId: String?): String = when {
+    hasDraft -> "draft"
+    !jobId.isNullOrBlank() -> "job"
+    else -> "chat"
+}
+
+/**
  * 结构性变化的路由卡是否该出现:l2(已有重排单,聊天区有调整卡)与旧服务端(null)都不显示。
  */
 internal fun shouldShowRouteCard(route: String?): Boolean = route != null && route != "l2"
@@ -947,9 +1082,10 @@ internal fun routeActionLabel(route: String?, reason: String?): String? = when (
         "exam_date" -> "去档案修改日期"
         "availability" -> "去档案更新作息"
         "subjects" -> "去档案更新科目"
+        "commitment" -> "去档案更新固定占用"
         else -> "去档案修改"
     }
-    "brief_sheet" -> "去确认章节掌握"
+    "brief_sheet" -> if (reason == "scope") "去口径调整目标" else "去确认章节掌握"
     else -> null
 }
 
@@ -974,8 +1110,31 @@ internal fun routeCardText(route: String?, reason: String?): String? = when (rou
         "exam_date" -> "考试日期变了，需要去档案改日期并重新生成计划。"
         "availability" -> "长期作息变化请更新档案里的空闲时段。"
         "subjects" -> "科目变化请先更新档案。"
+        "commitment" -> "长期/每周固定占用属于计划层面的大改，更新档案后重新排方案。"
         else -> "这项变化要去档案里修改，再重新生成计划。"
     }
-    "brief_sheet" -> "去确认已掌握章节，生成时会排成回顾。"
+    "brief_sheet" -> if (reason == "scope") {
+        "科目目标/里程碑属于计划层面的大改，去口径页修改后重新排方案。"
+    } else {
+        "去确认已掌握章节，生成时会排成回顾。"
+    }
     else -> null
 }
+
+/**
+ * 面谈发送窗口:丢掉已折进摘要的前缀([foldedCount] 是服务端逐轮返回的折叠条数累加),
+ * 剩余仍超过 [max] 时只带最近 [max] 条——服务端 schema 上限 200 条,
+ * 正常只发未折叠窗口,超限只发生在摘要连续失败、游标停住的时候。
+ */
+internal fun interviewMessagesToSend(
+    messages: List<InterviewMessageDto>,
+    foldedCount: Int,
+    max: Int = 200,
+): List<InterviewMessageDto> {
+    val rest = messages.drop(foldedCount.coerceAtLeast(0))
+    return if (rest.size > max) rest.takeLast(max) else rest
+}
+
+/** 顶部「记忆 N%」胶囊文案;null=还没有上下文估算(旧服务端/首轮未回),胶囊整颗隐藏 */
+internal fun memoryChipLabel(stats: InterviewContextDto?): String? =
+    stats?.let { "记忆 ${it.percent}%" }

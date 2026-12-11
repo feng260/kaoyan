@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import com.yanzhong.app.data.db.SubjectEntity
 import com.yanzhong.app.data.db.TaskEntity
 import com.yanzhong.app.data.plan.isServerPlanItem
+import com.yanzhong.app.ui.plan.PlanItemBadge
+import com.yanzhong.app.ui.plan.planTaskBadges
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.AppMotion
@@ -311,6 +313,32 @@ private fun TaskRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    // 计划任务在首页带上章节类型/复习节奏徽标与章节归属,与计划页同口径;手工任务不出这一行
+                    val badges = planTaskBadges(task.planChapterKind, task.planMastered, task.planCadence)
+                    if (badges.isNotEmpty() || task.planChapter != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            badges.forEach { badge ->
+                                PlanItemBadge(
+                                    text = badge.text,
+                                    emphasized = badge.emphasized,
+                                    weakened = task.planMastered
+                                )
+                            }
+                            task.planChapter?.let { chapter ->
+                                Text(
+                                    chapter,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(

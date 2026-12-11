@@ -104,6 +104,19 @@ class PlanProjectorTest {
     }
 
     @Test
+    fun projectionCarriesChapterKindMasteredAndCadence() {
+        val withMeta = plan(1001L, "数学").let { p ->
+            p.copy(items = listOf(p.items.single().copy(
+                chapter = "极限与连续 · 练习", chapterKind = "practice", mastered = false, cadence = "weekly")))
+        }
+        val projected = projectPlanTasks(emptyList(), withMeta, "account-a", mapOf("数学" to 7L), now = 100L).single()
+        assertEquals("极限与连续 · 练习", projected.planChapter)
+        assertEquals("practice", projected.planChapterKind)
+        assertEquals(false, projected.planMastered)
+        assertEquals("weekly", projected.planCadence)
+    }
+
+    @Test
     fun serverCompletionTimeOverridesPlanDayAndLocalTime() {
         val completedAt = 1_790_000_000_000L
         val completedPlan = plan(1001L, "数学").copy(
