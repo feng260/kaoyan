@@ -82,8 +82,9 @@ internal fun adjustmentChangeLine(change: AdjustmentChangeDto): String {
  */
 @Composable
 internal fun RouteCard(
-    /** true=去确认章节口径(brief_sheet);false=去档案页修改 */
-    briefSheet: Boolean,
+    /** 卡片标题与右侧状态胶囊由 route/reason 映射,避免 scope 也显示「先确认章节口径」 */
+    title: String,
+    pillText: String,
     body: String,
     actionLabel: String,
     enabled: Boolean,
@@ -95,11 +96,11 @@ internal fun RouteCard(
     AppCard(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (briefSheet) "需要先确认章节口径" else "需要先去档案修改",
+                title,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f)
             )
-            StatusPill(if (briefSheet) "去确认" else "去档案", PillTone.NEUTRAL)
+            StatusPill(pillText, PillTone.NEUTRAL)
         }
         Spacer(Modifier.height(6.dp))
         Text(

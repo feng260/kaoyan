@@ -246,7 +246,12 @@ fun PlanInterviewScreen(
                 val routeAction = routeActionLabel(state.route, state.routeReason)
                 if (shouldShowRouteCard(state.route) && routeAction != null) {
                     RouteCard(
-                        briefSheet = state.route == "brief_sheet",
+                        title = routeCardTitle(state.route, state.routeReason) ?: "需要先去档案修改",
+                        pillText = when {
+                            state.routeReason == "scope" -> "去口径"
+                            state.route == "brief_sheet" -> "去确认"
+                            else -> "去档案"
+                        },
                         body = routeCardText(state.route, state.routeReason).orEmpty(),
                         actionLabel = routeAction,
                         enabled = !state.busy,

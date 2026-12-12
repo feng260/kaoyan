@@ -1089,6 +1089,13 @@ internal fun routeActionLabel(route: String?, reason: String?): String? = when (
     else -> null
 }
 
+/** 路由卡标题:scope/commitment 与章节掌握分开,避免所有 brief_sheet 都写成「先确认章节口径」 */
+internal fun routeCardTitle(route: String?, reason: String?): String? = when (route) {
+    "brief_sheet" -> if (reason == "scope") "需要先调整计划目标" else "需要先确认章节口径"
+    "profile_setup" -> if (reason == "commitment") "需要先更新固定占用" else "需要先去档案修改"
+    else -> null
+}
+
 /**
  * CHATTING 底部生成进度条的可见条件:生成任务在跑(或进度还在)就必须可见。
  * 不能只看 done——ADJUST 会话的 done 永远为 false(=旧逻辑里进度条被藏起来),

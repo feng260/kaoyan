@@ -275,6 +275,8 @@ private fun PlanTaskReadOnlyBody(
 ) {
     /** 0=无弹窗;1=首次确认;2=复习节奏任务二次确认 */
     var deleteStep by remember { mutableIntStateOf(0) }
+    /** 删除已提交:防止确认按钮被极快双击时发出两次 DELETE */
+    var deleting by remember { mutableStateOf(false) }
 
     Text("这是云端计划任务", style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(4.dp))
@@ -299,7 +301,7 @@ private fun PlanTaskReadOnlyBody(
     Spacer(Modifier.height(16.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (onDelete != null) {
-            TextAction(text = "删除", onClick = { deleteStep = 1 }, danger = true)
+            TextAction(text = "删除", onClick = { deleteStep = 1 }, danger = true, enabled = !deleting)
         }
         PrimaryButton(text = "知道了", onClick = onDismiss, modifier = Modifier.weight(1f))
     }
@@ -320,15 +322,19 @@ private fun PlanTaskReadOnlyBody(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (task.planCadence != null) {
-                        deleteStep = 2
-                    } else {
-                        deleteStep = 0
-                        onDelete?.invoke(task)
-                        onDismiss()
+                TextButton(
+                    enabled = !deleting,
+                    onClick = {
+                        if (task.planCadence != null) {
+                            deleteStep = 2
+                        } else if (!deleting) {
+                            deleting = true
+                            deleteStep = 0
+                            onDelete?.invoke(task)
+                            onDismiss()
+                        }
                     }
-                }) { Text(if (task.planCadence != null) "仍要删除" else "删除", color = MaterialTheme.colorScheme.error) }
+                ) { Text(if (task.planCadence != null) "仍要删除" else "删除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleteStep = 0 }) { Text("取消") } }
         )
@@ -339,11 +345,17 @@ private fun PlanTaskReadOnlyBody(
             title = { Text("再次确认删除？") },
             text = { Text("复习节奏任务删除后不会自动补回，确认删除？") },
             confirmButton = {
-                TextButton(onClick = {
-                    deleteStep = 0
-                    onDelete?.invoke(task)
-                    onDismiss()
-                }) { Text("确定删除", color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    enabled = !deleting,
+                    onClick = {
+                        if (!deleting) {
+                            deleting = true
+                            deleteStep = 0
+                            onDelete?.invoke(task)
+                            onDismiss()
+                        }
+                    }
+                ) { Text("确定删除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleteStep = 0 }) { Text("取消") } }
         )

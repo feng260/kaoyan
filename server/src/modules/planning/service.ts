@@ -2420,7 +2420,7 @@ export function createPlanningService(
               `${overload[0].date} 已经排了 ${overload[0].load} 分钟,其中包含锁定/已完成任务;先解锁或换一天再调整`, { days: overload })
           }
           throw new ApiError(409, 'PLAN_CAPACITY_INSUFFICIENT',
-            `${overload[0].date} 的重要/保护任务本身就超出当天可用时间,放不下;补充当天可用时间、把任务顺延或删减,或去档案重新排方案`,
+            `${overload[0].date} 当天的时间装不下这些任务,需要补充可用时间、顺延或删减任务,或去档案重新排方案`,
             { days: overload })
         }
         throw new ApiError(409, 'PLAN_CAPACITY_INSUFFICIENT',

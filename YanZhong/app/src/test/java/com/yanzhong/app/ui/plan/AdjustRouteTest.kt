@@ -68,6 +68,16 @@ class AdjustRouteTest {
     }
 
     @Test
+    fun routeCardTitleSeparatesScopeFromMastered() {
+        assertEquals("需要先调整计划目标", routeCardTitle("brief_sheet", "scope"))
+        assertEquals("需要先确认章节口径", routeCardTitle("brief_sheet", "mastered"))
+        assertEquals("需要先更新固定占用", routeCardTitle("profile_setup", "commitment"))
+        assertEquals("需要先去档案修改", routeCardTitle("profile_setup", "availability"))
+        assertNull(routeCardTitle(null, null))
+        assertNull(routeCardTitle("l2", null))
+    }
+
+    @Test
     fun `调整会话生成中显示进度条不依赖done`() {
         // confirmBrief → startGeneration 之后仍是 CHATTING 且 done=false:进度条必须可见
         assertTrue(shouldShowChatGenerationStrip(InterviewPhase.CHATTING, generating = true, progress = 0))

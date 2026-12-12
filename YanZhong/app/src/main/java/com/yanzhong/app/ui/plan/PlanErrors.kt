@@ -80,6 +80,13 @@ internal fun formatDeltaMinutes(minutes: Int): String = when {
 }
 
 /**
+ * 建议强度提示:调整结果的最大日负荷超过净空闲的 85% 时给一句提醒,不硬拦。
+ * 与生成期 PLAN_LOAD_FACTOR 同口径,让调整后的计划不至于比生成时更满。
+ */
+internal fun overloadAdvisory(loadMinutes: Int, capacityMinutes: Int): String? =
+    if (capacityMinutes > 0 && loadMinutes > capacityMinutes * 0.85) "超过建议强度(85%)" else null
+
+/**
  * 一个调整方案的影响指标，按「影响面 → 变动量 → 负荷/风险」的顺序给 0–5 条，
  * 让考生不用展开明细就能比较几套方案。
  */
@@ -92,7 +99,10 @@ internal fun optionImpactLines(option: AdjustmentOptionDto): List<String> = buil
     val delta = impact.totalMinutesAfter - impact.totalMinutesBefore
     if (delta < 0) add("总量减少 ${formatMinutesCn(-delta)}")
     if (delta > 0) add("总量增加 ${formatMinutesCn(delta)}")
-    if (impact.maxDayCapacity > 0) add("最大日负荷 ${impact.maxDayLoad}/${impact.maxDayCapacity} 分钟")
+    if (impact.maxDayCapacity > 0) {
+        add("最大日负荷 ${impact.maxDayLoad}/${impact.maxDayCapacity} 分钟")
+        overloadAdvisory(impact.maxDayLoad, impact.maxDayCapacity)?.let { add(it) }
+    }
     if (impact.shortfallMinutes > 0) add("仍缺口 ${formatMinutesCn(impact.shortfallMinutes)}")
     if (impact.milestoneRiskCount > 0) add("里程碑风险 ${impact.milestoneRiskCount} 项")
 }

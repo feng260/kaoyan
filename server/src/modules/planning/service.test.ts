@@ -2379,7 +2379,7 @@ test('adjust 保护任务超容量:报容量不足而不是锁定冲突', async 
     () => service.adjust(USER, { message: '这周时间少了很多' }),
     (error: any) => {
       assert.equal(error.code, 'PLAN_CAPACITY_INSUFFICIENT')
-      assert.match(String(error.message), /重要|保护/)
+      assert.match(String(error.message), /装不下/)
       assert.match(String(error.message), /顺延|删减|重新排方案/)
       return true
     },
