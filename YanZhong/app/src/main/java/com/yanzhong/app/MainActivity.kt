@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,12 +38,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yanzhong.app.data.prefs.ThemeMode
 import com.yanzhong.app.service.FocusService
 import com.yanzhong.app.ui.auth.LoginScreen
+import com.yanzhong.app.ui.intro.BrandSplash
+import com.yanzhong.app.ui.intro.IntroScreen
 import com.yanzhong.app.ui.legal.ConsentGate
 import com.yanzhong.app.ui.nav.YanZhongAppRoot
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.BrandGradient
 import com.yanzhong.app.ui.theme.YanZhongTheme
 import com.yanzhong.app.ui.update.UpdateHost
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -55,6 +59,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as YanZhongApp
+        // 品牌启动页只在冷启动叠一次;进程恢复/旋转不重复闪
+        val coldStart = savedInstanceState == null
         setContent {
             // Flow 操作符必须待在 remember 里:否则每次重组都会新建一条 Flow,
             // collectAsStateWithLifecycle 会随之重新订阅(任意一次重组都把主题流重来一遍)。
@@ -68,19 +74,35 @@ class MainActivity : ComponentActivity() {
                 // 三态(读取中/未同意/已同意)而不是 initialValue=false:
                 // 后者会让老用户每次冷启动都先闪一帧同意门,再跳到登录/主界面。
                 val consent by app.consentAccepted.collectAsStateWithLifecycle()
+                val introSeen by app.introSeen.collectAsStateWithLifecycle()
+                var splashVisible by rememberSaveable { mutableStateOf(coldStart) }
+                LaunchedEffect(Unit) {
+                    if (splashVisible) {
+                        delay(1000)
+                        splashVisible = false
+                    }
+                }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onBackground
                 ) {
-                    // 启动三道门:①隐私同意 ②登录 ③备考档案。三段都过完才进主界面。
-                    // 同意门排在最前:前两道之后的页面一挂载就会发请求(档案读取、同步、更新检查)。
+                    // 启动四道门:①首次介绍(只看一次) ②隐私同意 ③登录 ④备考档案。
+                    // 介绍页不发任何请求,所以可以排在同意门前;同意门仍排在最前用于拦网络。
                     when {
+                        introSeen == null -> AuthChecking()
+                        introSeen == false -> IntroScreen(
+                            onFinish = {
+                                app.appScope.launch { app.consentStore.markIntroSeen() }
+                            }
+                        )
                         consent == false -> ConsentGate()
                         consent == null || auth == null -> AuthChecking()
                         auth == false -> LoginScreen()
                         else -> ProfileGate()
                     }
+                    // 品牌启动页盖在门之上、更新弹窗之下:冷启动闪 1 秒,不阻塞下面已组合的页面
+                    if (splashVisible) BrandSplash()
                     // 更新检查要盖在登录门之上(旧版本可能连登录都不可用,强更不能被卡在门外),
                     // 但它是网络请求,同意之前一次都不能发。
                     if (consent == true) UpdateHost()

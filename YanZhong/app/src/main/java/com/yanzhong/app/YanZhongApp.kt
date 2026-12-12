@@ -48,6 +48,13 @@ class YanZhongApp : Application() {
             .stateIn(appScope, SharingStarted.Eagerly, null)
     }
 
+    /** 首次使用介绍:null=读取中,false=没看过,true=已看过 */
+    val introSeen: StateFlow<Boolean?> by lazy {
+        consentStore.introSeen
+            .map { it as Boolean? }
+            .stateIn(appScope, SharingStarted.Eagerly, null)
+    }
+
     /** 多端状态同步:登录后常驻 WS(引擎状态广播 + 他端跟随) */
     val statusSync by lazy { com.yanzhong.app.data.remote.StatusSyncClient(this) }
 

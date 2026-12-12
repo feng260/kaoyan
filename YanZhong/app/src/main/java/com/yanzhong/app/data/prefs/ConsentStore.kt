@@ -25,6 +25,7 @@ class ConsentStore(private val context: Context) {
         private val KEY_ACCEPTED_AT = longPreferencesKey("accepted_at")
         private val KEY_PENDING_SYNC = booleanPreferencesKey("pending_sync")
         private val KEY_NOTIFICATION_ASKED = booleanPreferencesKey("notification_asked")
+        private val KEY_INTRO_SEEN = booleanPreferencesKey("intro_seen")
     }
 
     private val data = context.consentDataStore.data
@@ -50,5 +51,12 @@ class ConsentStore(private val context: Context) {
 
     suspend fun markNotificationAsked() {
         context.consentDataStore.edit { it[KEY_NOTIFICATION_ASKED] = true }
+    }
+
+    /** 首次使用介绍页只看一次;跟随本机、不随账号,也不进云同步 */
+    val introSeen: Flow<Boolean> = data.map { it[KEY_INTRO_SEEN] ?: false }
+
+    suspend fun markIntroSeen() {
+        context.consentDataStore.edit { it[KEY_INTRO_SEEN] = true }
     }
 }
