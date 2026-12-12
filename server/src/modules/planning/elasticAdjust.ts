@@ -397,7 +397,7 @@ export function buildElasticDemands(input: {
     return demands
   }
 
-  if (intent.kind === 'reduce_capacity' || intent.kind === 'change_commitment') {
+  if (intent.kind === 'reduce_capacity') {
     for (const day of datesBetween(today, windowTo)) {
       const dayItems = onDay(day)
       const load = dayItems.reduce((sum, item) => sum + item.minutes, 0)

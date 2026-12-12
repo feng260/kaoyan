@@ -32,13 +32,21 @@ log "Backup complete: $file ($(wc -c < "$file") bytes)"
 log "Checksum written: $file.sha256"
 
 if [[ "${BACKUP_SKIP_UPLOAD:-0}" != "1" ]]; then
-  : "${COS_BUCKET:?COS_BUCKET is required for offsite upload}"
-  command -v rclone >/dev/null || { log "rclone is required"; exit 2; }
-  day_path="$(date -u '+%Y/%m/%d')"
-  remote="cos:${COS_BUCKET}/yanzhong-backup/mysql/${day_path}"
-  rclone copyto -- "$file" "${remote}/$(basename "$file")"
-  rclone copyto -- "$file.sha256" "${remote}/$(basename "$file").sha256"
-  log "Uploaded to ${remote}"
+  # 异地备份是增强项:未配置/上传失败只告警,不影响本地备份的成功退出。
+  if [[ -z "${COS_BUCKET:-}" ]]; then
+    log "WARN COS_BUCKET not set; skipping offsite upload (local backup complete)"
+  elif ! command -v rclone >/dev/null; then
+    log "WARN rclone not found; skipping offsite upload (local backup complete)"
+  else
+    day_path="$(date -u '+%Y/%m/%d')"
+    remote="cos:${COS_BUCKET}/yanzhong-backup/mysql/${day_path}"
+    if rclone copyto -- "$file" "${remote}/$(basename "$file")" \
+      && rclone copyto -- "$file.sha256" "${remote}/$(basename "$file").sha256"; then
+      log "Uploaded to ${remote}"
+    else
+      log "WARN offsite upload failed (local backup complete)"
+    fi
+  fi
 fi
 
 if [[ -n "${HEALTHCHECK_BACKUP_URL:-}" ]]; then

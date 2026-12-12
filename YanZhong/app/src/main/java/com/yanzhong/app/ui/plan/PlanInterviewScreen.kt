@@ -241,7 +241,7 @@ fun PlanInterviewScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
-                // 结构性变化(考试日期/作息/科目/章节掌握):服务端不给调整单,只给 route——
+                // 结构性变化(考试日期/长期作息/科目/固定占用/目标口径/章节掌握):服务端不给调整单,只给 route——
                 // 这里只做入口卡,不自动写档案也不自动重新生成;l2 与旧服务端(null)不显示
                 val routeAction = routeActionLabel(state.route, state.routeReason)
                 if (shouldShowRouteCard(state.route) && routeAction != null) {

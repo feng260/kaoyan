@@ -17,7 +17,6 @@ import type { PlanBrief } from './document'
 export const OPTION_MIN_MINUTES = 15
 const OPTION_STEP_MINUTES = 5
 const SPILL_MAX_DAYS = 14
-const MAX_OPTIONS = 3
 
 export interface AdjustmentImpact {
   affectedDays: number
@@ -60,8 +59,8 @@ export interface BuildOptionsInput {
   /** 窗口之外某天的净空闲;用于 spill 的额外 14 天,调用方应扣掉当天已有任务 */
   dailyCapacity: (day: string) => number
   brief: PlanBrief
-  intentKind: string
-  weakSubjects?: string[]
+  /** 本次调整快照能覆盖的最后一天:spill 不得越过它,否则确认时窗口指纹对不上(ADJUSTMENT_STALE) */
+  horizonTo?: string
   /** 任务档位;缺省按 normal 处理,保护/固定任务不会被方案卡缩短或删除 */
   tiers?: Map<number, Tier>
 }
@@ -269,12 +268,14 @@ function buildCompress(input: BuildOptionsInput, parts: Parts, free: Map<string,
     'L2', input, input.before, after)
 }
 
-/** 顺延:原日期放不下就挪到窗口后最多 14 天,绝不越过科目里程碑 */
+/** 顺延:原日期放不下就挪到窗口后最多 14 天,绝不越过科目里程碑或快照边界 */
 function buildSpill(input: BuildOptionsInput, parts: Parts, free: Map<string, number>): AdjustmentOption | null {
   if (parts.open.length === 0) return null
   const extraFrom = shiftDate(input.windowTo, 1)
-  const extraTo = shiftDate(input.windowTo, SPILL_MAX_DAYS) < shiftDate(input.examDate, -1)
+  const spillLimit = shiftDate(input.windowTo, SPILL_MAX_DAYS) < shiftDate(input.examDate, -1)
     ? shiftDate(input.windowTo, SPILL_MAX_DAYS) : shiftDate(input.examDate, -1)
+  // 快照只预读到 today+13:顺延落在此后会在确认时被指纹判 stale,宁可判该方案不可行
+  const extraTo = input.horizonTo && input.horizonTo < spillLimit ? input.horizonTo : spillLimit
   if (extraFrom > extraTo) return null
   const extraDays = datesBetween(extraFrom, extraTo)
   const extraFree = new Map<string, number>(extraDays.map(day => [day, Math.max(0, Math.round(input.dailyCapacity(day)))]))
@@ -364,7 +365,6 @@ export function buildAdjustmentOptions(input: BuildOptionsInput): AdjustmentOpti
     if (seen.has(key)) continue
     seen.add(key)
     result.push(candidate)
-    if (result.length >= MAX_OPTIONS) break
   }
   return result
 }

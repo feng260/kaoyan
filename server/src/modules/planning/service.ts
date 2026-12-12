@@ -44,6 +44,9 @@ import {
 import { packChapterOptions, subjectPackFor } from './knowledge/index'
 import { planKbEnabled } from './knowledge/flags'
 
+/** 旧调整单的 optionsJson 里可能残留 lower_target 的 profileAfter;仅 select/confirm 兼容读取 */
+type LegacyAdjustmentOption = AdjustmentOption & { profileAfter?: string }
+
 /**
  * 备考档案与计划的持久化(Phase 0)。
  *
@@ -259,6 +262,11 @@ export type PlanItemStatus = (typeof PLAN_ITEM_STATUSES)[number]
 function dateOnly(value: unknown): string {
   const d = value instanceof Date ? value : new Date(Number(value))
   return Number.isNaN(d.getTime()) ? '' : dayStart(d).toISOString().slice(0, 10)
+}
+
+/** 法考计划/档案的客观题日;非目标类型或未设置返回 null */
+function planCheckpointOf(row: any): string | null {
+  return row && row.targetType === '法考' && row.checkpointExamDate ? dateOnly(row.checkpointExamDate) : null
 }
 
 /** milestonesJson → 字符串数组;坏数据静默为空数组,不让一条脏 JSON 拖垮整个计划响应 */
@@ -945,9 +953,7 @@ function shiftAdditionsToFit(
 
 /** 弹性调整的一句话摘要:让用户一眼看到只动了几天、缩了多少、删了几项 */
 function elasticSummary(result: ElasticResult): string {
-  if (result.touchedDays.length === 0) {
-    return result.dropped.length > 0 ? `删除 ${result.dropped.length} 项可让任务` : '当前安排不用改'
-  }
+  if (result.touchedDays.length === 0) return '当前安排不用改'
   const shrink = result.shrinkMinutes > 0 ? `,共缩短 ${result.shrinkMinutes} 分钟` : ''
   const dropped = result.dropped.length > 0 ? `,删除 ${result.dropped.length} 项` : ''
   return `只影响 ${result.touchedDays.length} 天${shrink}${dropped};重要任务未缩短`
@@ -1299,7 +1305,7 @@ export function createPlanningService(
     const examDate = toDay(row.examDate)
     // 法考双日期:客观题当天不排任务,确认页的预算也必须扣掉这一天,
     // 否则展示的可用容量会比生成器/落库闸真正能排的多出一整天的量
-    const checkpoint = row.targetType === '法考' && row.checkpointExamDate ? dateOnly(row.checkpointExamDate) : null
+    const checkpoint = planCheckpointOf(row)
     const budget = buildPlanBudget(brief, today, examDate, checkpoint ? { blockedDates: [checkpoint] } : {})
     // 口径确认页的章节选项：只在开关开启且该科有内容包时返回（响应字段，不写回 brief）
     const chapterOptions = planKbEnabled()
@@ -1482,9 +1488,7 @@ export function createPlanningService(
       // 法考双日期:草案预览的预算与逐日负荷必须和确认页/生成器同口径扣掉客观题日,
       // 否则 overview 会展示出一整天的可用容量,紧档期下与真正能排的分钟数对不上。
       // 只认计划行自己的 checkpoint(生成时已按目标类型清洗过),单日期计划不受影响
-      const checkpoint = row.targetType === '法考' && row.checkpointExamDate
-        ? dateOnly(row.checkpointExamDate)
-        : null
+      const checkpoint = planCheckpointOf(row)
       const budget = buildPlanBudget(
         brief,
         new Date(`${dateOnly(row.startDate)}T00:00:00.000Z`),
@@ -1797,6 +1801,8 @@ export function createPlanningService(
         return {
           reply: '得先在「备考档案」里填好考期,并确认课表空闲时间,我才好把计划排准。点下面的按钮去填,填完回来我们接着聊。',
           options: [], done: false, brief: null, needProfile: true,
+          // 本轮可能已经折叠过摘要(客户端带了 memory):把记忆游标带回去,补档案后不必重折
+          memory: result.memory, foldedCount: result.foldedCount, context: result.context,
         }
       }
       // briefDraft 会被客户端每轮原样带回,而路由层上限 20000 字:超过的草案客户端带不回来,
@@ -1986,9 +1992,7 @@ export function createPlanningService(
         }
         // 与 adjust 同一口径:只有法考计划行的客观题日才算 checkpoint;
         // 只改标题的遗留项若正好落在当天也会被拦,用户得先把日期挪走
-        const planCheckpoint = plan.targetType === '法考' && plan.checkpointExamDate
-          ? dateOnly(plan.checkpointExamDate)
-          : null
+        const planCheckpoint = planCheckpointOf(plan)
         const { planned } = validateItemContent(next, {
           brief, planStart: dateOnly(plan.startDate), examDate: dateOnly(plan.examDate),
           stages, items, excludeId: itemId, checkpointDate: planCheckpoint,
@@ -2020,9 +2024,7 @@ export function createPlanningService(
         : await db.plan.findFirst({ where: { userGuid, status: 'active' }, orderBy: { version: 'desc' } })
       if (!planRow) throw new ApiError(404, 'PLAN_NOT_FOUND', '没有可编辑的计划')
       // 与 adjust 同一口径:法考客观题当天是硬日历约束,手工新增不得落进去
-      const planCheckpoint = planRow.targetType === '法考' && planRow.checkpointExamDate
-        ? dateOnly(planRow.checkpointExamDate)
-        : null
+      const planCheckpoint = planCheckpointOf(planRow)
       const profileRow = await db.userProfile.findUnique({ where: { userGuid } })
       const brief = profileRow ? briefFromRow(profileRow) : null
       const result = await db.$transaction(async tx => {
@@ -2120,13 +2122,11 @@ export function createPlanningService(
       const examDate = dateOnly(planRow.examDate)
       const today = dayStart(new Date()).toISOString().slice(0, 10)
       // 法考双日期:客观题当天任何调整都不得往里排任务,容量/预算与确认页同一口径扣掉这一天
-      const planCheckpoint = planRow.targetType === '法考' && planRow.checkpointExamDate
-        ? dateOnly(planRow.checkpointExamDate)
-        : null
+      const planCheckpoint = planCheckpointOf(planRow)
       const allItems = await db.planItem.findMany({ where: { planId: planRow.id } })
       const unfinishedDates = [...new Set(allItems.filter(row => row.status !== 'done').map(row => dateOnly(row.planDate)))]
       const legacyEngine = env.planAdjustEngine === 'legacy'
-      // 意图解析沿用 30 天上下文:科目目标/里程碑可以看得更远;日程类日期在下面单独卡 14 天
+      // 意图解析沿用 30 天上下文:目标/里程碑类请求要看得到,便于识别并路由;日程类日期在下面单独卡 14 天
       const contextWindow = adjustWindow(
         { planStart, examDate, today, unfinishedDates }, { horizonDays: 30, maxDays: 30 })
       if (!contextWindow) throw new ApiError(404, 'PLAN_NOT_FOUND', '计划的调整窗口已结束')
@@ -2316,7 +2316,9 @@ export function createPlanningService(
       const optionsDomainIds = new Set(optionsBefore.map(item => item.id))
       const optionsInput = {
         before: optionsBefore, windowFrom: from, windowTo: to, examDate, capacity, dailyCapacity: dailyCapFor,
-        brief: briefAfter, intentKind: intent.kind, weakSubjects, tiers,
+        brief: briefAfter, tiers,
+        // spill 不得越过快照边界,否则 select/confirm 的窗口指纹对不上
+        horizonTo: snapshotTo,
       }
       /**
        * 调整单只覆盖「真正被改动的日期」:窗口外的项不进快照,确认时也不会被误删改。
@@ -2710,7 +2712,7 @@ export function createPlanningService(
       const after = backfillSnapshotChapters(chosen.after, planRow)
       // 新调整单(profileBeforeJson 为 null)永不写档案快照:即使历史 options 里残留
       // profileAfter(方案引擎已移除 lower_target,这里只为旧调整单兼容)也不复制到列里
-      const legacyProfileAfter = (chosen as AdjustmentOption & { profileAfter?: string }).profileAfter
+      const legacyProfileAfter = (chosen as LegacyAdjustmentOption).profileAfter
       const profileAfterJson = row.profileBeforeJson ? (legacyProfileAfter ?? null) : null
       await db.planAdjustment.updateMany({
         where: { id: row.id, status: 'draft' },

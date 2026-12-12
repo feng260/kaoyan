@@ -324,40 +324,58 @@ async function foldMemory(
   const messages = sanitizeMessages(input.messages)
   if (messages.length <= keep) return { memory: oldMemory, foldedCount: 0 }
   const overflow = messages.slice(0, messages.length - keep)
-  const fullTranscript = overflow.map(m => `${m.role === 'user' ? '考生' : '规划师'}:${m.content}`).join('\n')
-  // 只带最近的尾部:更早的上下文已经在旧摘要里,不封顶的话多次折叠失败会把 prompt 顶爆
-  const transcript = fullTranscript.length > FOLD_TRANSCRIPT_MAX_CHARS
-    ? fullTranscript.slice(-FOLD_TRANSCRIPT_MAX_CHARS)
-    : fullTranscript
-  try {
-    const content = await complete({
-      feature: 'interview',
-      messages: [
-        { role: 'system', content: '你是面谈记忆压缩器。只输出压缩后的记忆正文,不要 Markdown、不要解释。' },
-        { role: 'user', content: [
-          `已有记忆:${oldMemory || '(无)'}`,
-          '需要折叠的早期对话:',
-          transcript,
-          '把两者合并成一段不超过 800 字的记忆。保留:考生确认过的事实、表达过的偏好/顾虑/自评、未解决的话题或分歧、明确要求记住的事。不要编造,不要写计划正文。',
-        ].join('\n') },
-      ],
-      temperature: 0.2,
-      maxTokens: MEMORY_MAX_TOKENS,
-    })
-    const memory = clipMemory(content)
-    if (!memory) {
-      if (strict) throw new InterviewCompressError('模型没有返回有效的记忆内容')
-      return { memory: oldMemory, foldedCount: 0 }
+  // 分块折叠:单次 prompt 不超过 60000 字,但所有溢出消息都会被覆盖。
+  // 失败时保留已完成的块并返回已覆盖条数,客户端游标前移后下轮继续折剩余部分。
+  const lines = overflow.map(m => `${m.role === 'user' ? '考生' : '规划师'}:${m.content}`)
+  const chunks: Array<{ text: string; count: number }> = []
+  let buffer: string[] = []
+  let count = 0
+  let length = 0
+  for (const line of lines) {
+    if (length + line.length + 1 > FOLD_TRANSCRIPT_MAX_CHARS && buffer.length > 0) {
+      chunks.push({ text: buffer.join('\n'), count })
+      buffer = []
+      count = 0
+      length = 0
     }
-    return { memory, foldedCount: overflow.length }
-  } catch (error) {
-    if (strict) {
-      if (error instanceof InterviewCompressError) throw error
-      throw new InterviewCompressError(error instanceof Error ? error.message : String(error))
-    }
-    console.warn(`[planning] 面谈记忆压缩失败:${error instanceof Error ? error.message : String(error)}`)
-    return { memory: oldMemory, foldedCount: 0 }
+    buffer.push(line)
+    count += 1
+    length += line.length + 1
   }
+  if (buffer.length > 0) chunks.push({ text: buffer.join('\n'), count })
+
+  let memory = oldMemory
+  let covered = 0
+  for (const chunk of chunks) {
+    try {
+      const content = await complete({
+        feature: 'interview',
+        messages: [
+          { role: 'system', content: '你是面谈记忆压缩器。只输出压缩后的记忆正文,不要 Markdown、不要解释。' },
+          { role: 'user', content: [
+            `已有记忆:${memory || '(无)'}`,
+            '需要折叠的早期对话:',
+            chunk.text,
+            '把两者合并成一段不超过 800 字的记忆。保留:考生确认过的事实、表达过的偏好/顾虑/自评、未解决的话题或分歧、明确要求记住的事。不要编造,不要写计划正文。',
+          ].join('\n') },
+        ],
+        temperature: 0.2,
+        maxTokens: MEMORY_MAX_TOKENS,
+      })
+      const next = clipMemory(content)
+      if (!next) throw new InterviewCompressError('模型没有返回有效的记忆内容')
+      memory = next
+      covered += chunk.count
+    } catch (error) {
+      if (strict) {
+        if (error instanceof InterviewCompressError) throw error
+        throw new InterviewCompressError(error instanceof Error ? error.message : String(error))
+      }
+      console.warn(`[planning] 面谈记忆压缩失败:${error instanceof Error ? error.message : String(error)}`)
+      return { memory, foldedCount: covered }
+    }
+  }
+  return { memory, foldedCount: covered }
 }
 
 /**

@@ -651,7 +651,7 @@ data class AdjustmentImpactDto(
     val lockedKeptCount: Int = 0
 )
 
-/** 一个可选方案:id 为 compress/spill/drop/lower_target/manual */
+/** 一个可选方案:id 为 compress/spill/drop/manual */
 @Serializable
 data class AdjustmentOptionDto(
     val id: String = "",

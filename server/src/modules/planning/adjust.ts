@@ -219,7 +219,6 @@ export function diffSnapshots(
 
 /**
  * 调整窗口:默认未来 5 天,可用 horizonDays 放宽到 14 天;加上过去 30 天内落后的任务。
- * adjust_scope 这类改目标的操作传 maxDays:30 保留旧的 30 天窗口。
  */
 export function adjustWindow(input: {
   planStart: string

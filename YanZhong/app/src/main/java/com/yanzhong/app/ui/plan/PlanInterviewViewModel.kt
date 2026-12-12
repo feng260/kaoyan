@@ -918,7 +918,7 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissQuotaDialog() { _ui.update { it.copy(quotaExhausted = false) } }
 
     /** 打开面板即视为看过上一次压缩结果/错误,旧提示不再占位 */
-    fun openMemorySheet() { _ui.update { it.copy(showMemorySheet = true, memoryError = null) } }
+    fun openMemorySheet() { _ui.update { it.copy(showMemorySheet = true) } }
 
     fun dismissMemorySheet() { _ui.update { it.copy(showMemorySheet = false) } }
 
@@ -989,8 +989,17 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
         }.fold({ resp ->
             if (resp.needProfile) {
                 // 服务端判定档案未就绪(F4):切回补档案阶段,渲染「填写备考档案」按钮。
-                // 不再让用户对着一句纯文本打转——那是报告里点名的功能性死循环。
-                _ui.update { it.copy(phase = InterviewPhase.NEED_PROFILE, sending = false) }
+                // 本轮可能已经折叠过摘要,游标与记忆必须带回,补完档案后不重折。
+                _ui.update {
+                    it.copy(
+                        phase = InterviewPhase.NEED_PROFILE, sending = false,
+                        memory = resp.memory ?: it.memory,
+                        foldedCount = it.foldedCount + (resp.foldedCount ?: 0),
+                        briefDraft = resp.briefDraft ?: it.briefDraft,
+                        contextStats = resp.context ?: it.contextStats,
+                    )
+                }
+                persist()
                 return
             }
             val folded = resp.foldedCount ?: 0
@@ -1004,7 +1013,7 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
                     foldedCount = it.foldedCount + folded,
                     briefDraft = resp.briefDraft ?: it.briefDraft,
                     contextStats = resp.context ?: it.contextStats,
-                    memoryNotice = folded.takeIf { n -> n > 0 } ?: it.memoryNotice,
+                    memoryNotice = folded.takeIf { n -> n > 0 },
                     turnUsage = resp.usage)
             }
             persist()

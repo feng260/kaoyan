@@ -220,9 +220,9 @@ test('foldInterviewMemory: 不足窗口不调模型;失败保留旧摘要', asyn
   assert.equal(failed.memory, '旧')
 })
 
-// 自动折叠连续失败时溢出会一轮轮变大(最多 ~176 条 × 1000 字),不封顶会永久顶爆厂商窗口。
-// 摘要 prompt 只带最近 60000 字:尾部是最新对话,更早的上下文由旧摘要承载。
-test('foldInterviewMemory: 超大溢出时对话文本封顶 60000 字,摘要照常产出', async () => {
+// 自动折叠连续失败时溢出会一轮轮变大(最多 ~176 条 × 1000 字):必须分块折叠,
+// 单次 prompt 有界,同时保证最早到最新的消息都被摘要覆盖,而不是丢掉老的一段。
+test('foldInterviewMemory: 超大溢出分块折叠,每次 prompt 有界且覆盖全部', async () => {
   const calls: any[] = []
   const fake = async (req: any) => { calls.push(req); return '长对话摘要' }
   const messages = Array.from({ length: 200 }, (_, i) => ({
@@ -230,15 +230,32 @@ test('foldInterviewMemory: 超大溢出时对话文本封顶 60000 字,摘要照
     content: `第${i}条` + '详'.repeat(1000),
   }))
   const result = await foldInterviewMemory({ memory: '', messages, keepRecent: 24 }, fake as any)
-  assert.equal(calls.length, 1)
+  assert.ok(calls.length >= 3, `应分块折叠,实际 ${calls.length} 次`)
   assert.equal(result.foldedCount, 176)
   assert.equal(result.memory, '长对话摘要')
-  const prompt = String(calls[0].messages[1].content)
-  // 60000 字对话 + 固定抬头/收尾(旧摘要、指令),余量很小
-  assert.ok(prompt.length <= 60_000 + 1000, `prompt 长度 ${prompt.length} 超限`)
-  // 保留的是最近的尾部:最后一条折叠消息在,最老的已经被丢掉
-  assert.ok(prompt.includes('第175条'))
-  assert.ok(!prompt.includes('第0条详'))
+  for (const call of calls) {
+    const prompt = String(call.messages[1].content)
+    assert.ok(prompt.length <= 60_000 + 1000, `prompt 长度 ${prompt.length} 超限`)
+  }
+  // 分块按时间顺序:第一块含最老消息,最后一块含最新折叠消息
+  assert.ok(String(calls[0].messages[1].content).includes('第0条详'))
+  assert.ok(String(calls[calls.length - 1].messages[1].content).includes('第175条'))
+})
+
+test('foldInterviewMemory: 分块中途失败保留已完成块与覆盖条数', async () => {
+  let calls = 0
+  const fake = async () => {
+    calls += 1
+    if (calls === 2) throw new Error('boom')
+    return `摘要${calls}`
+  }
+  const messages = Array.from({ length: 130 }, (_, i) => ({
+    role: (i % 2 ? 'assistant' : 'user') as 'user' | 'assistant',
+    content: `第${i}条` + '详'.repeat(1000),
+  }))
+  const result = await foldInterviewMemory({ memory: '', messages, keepRecent: 24 }, fake as any)
+  assert.ok(result.foldedCount > 0 && result.foldedCount < 106, `foldedCount=${result.foldedCount}`)
+  assert.equal(result.memory, '摘要1')
 })
 
 test('buildInterviewContextStats: 明细求和、百分比封顶、memoryChars', () => {
@@ -398,11 +415,20 @@ test('memory: 新客户端超过窗口时先折叠,摘要进入 prompt 并返回
 
 test('memory: 旧客户端不带 memory 时不折叠、行为不变', async () => {
   let calls = 0
-  const complete = async () => { calls++; return JSON.stringify({ reply: '继续', options: [], done: false, brief: readyBrief }) }
+  const requests: any[] = []
+  const complete = async (req: any) => {
+    calls += 1
+    requests.push(req)
+    return JSON.stringify({ reply: '继续', options: [], done: false, brief: readyBrief })
+  }
   const messages = Array.from({ length: 30 }, (_, i) => ({
     role: (i % 2 ? 'assistant' : 'user') as 'user' | 'assistant', content: `第${i}条`,
   }))
   const result = await runPlanInterviewWith(complete as any, { messages, profile: profileStub })
   assert.equal(calls, 1)
   assert.equal(result.foldedCount, undefined)
+  // 旧客户端仍按最近 24 条截断:最后一条在,最老的 6 条不在
+  const prompt = String(requests[0].messages[1].content)
+  assert.ok(prompt.includes('第29条'))
+  assert.ok(!prompt.includes('第0条'))
 })

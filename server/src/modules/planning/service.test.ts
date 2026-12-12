@@ -1619,11 +1619,11 @@ test('interview: 档案缺失时走 needProfile 分支,不返回面谈记忆字�
     }),
   } as any)
   const result = await service.interview(USER, { messages: [{ role: 'user', content: '嗯' }], memory: '旧' })
-  // needProfile 分支保持原样:没有档案就没有可信的面谈字段可回
+  // needProfile 分支仍要带回已发生的折叠进度:补档案后客户端游标不能倒退
   assert.equal(result.needProfile, true)
   assert.equal(result.brief, null)
-  assert.equal(result.memory, undefined)
-  assert.equal(result.foldedCount, undefined)
+  assert.equal(result.memory, '摘要')
+  assert.equal(result.foldedCount, 2)
   assert.equal(result.briefDraft, undefined)
   assert.equal(result.context, undefined)
 })
