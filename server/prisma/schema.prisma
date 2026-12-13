@@ -36,7 +36,8 @@ model User {
   gender       String? @db.VarChar(12) // male / female / other / secret
   birthday     String? @db.VarChar(10) // YYYY-MM-DD
   avatarPreset String? @db.VarChar(32) // 预设头像 key,与 avatarData 互斥
-  avatarData   String? @db.Text // 自定义头像裸 base64(JPEG/PNG/WebP)
+  // 用 MediumText:头像上限 1MB,base64 后约 1.37MB,超过 MySQL TEXT 的 64KB 上限
+  avatarData   String? @db.MediumText // 自定义头像裸 base64(JPEG/PNG/WebP)
   // AI 额度:余额制,签到领取,不清零
   aiQuotaBalance     Int       @default(0)
   aiWelcomeGrantedAt DateTime?
