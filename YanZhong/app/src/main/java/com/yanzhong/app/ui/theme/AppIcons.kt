@@ -9,6 +9,7 @@ import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.BookOpen
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.CalendarDays
+import com.composables.icons.lucide.Camera
 import com.composables.icons.lucide.ChartColumn
 import com.composables.icons.lucide.ChartPie
 import com.composables.icons.lucide.Check
@@ -30,6 +31,7 @@ import com.composables.icons.lucide.Flame
 import com.composables.icons.lucide.GraduationCap
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.Hourglass
+import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Infinity
 import com.composables.icons.lucide.Key
@@ -150,6 +152,8 @@ object AppIcons {
     val Info: ImageVector = Lucide.Info
     val Key: ImageVector = Lucide.Key
     val GraduationCap: ImageVector = Lucide.GraduationCap
+    val Camera: ImageVector = Lucide.Camera
+    val Gallery: ImageVector = Lucide.Image
     val Sliders: ImageVector = Lucide.SlidersHorizontal
     val Eye: ImageVector = Lucide.Eye
     val EyeOff: ImageVector = Lucide.EyeOff

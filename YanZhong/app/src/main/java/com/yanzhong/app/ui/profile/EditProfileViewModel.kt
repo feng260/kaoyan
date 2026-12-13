@@ -1,6 +1,7 @@
 package com.yanzhong.app.ui.profile
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,18 +10,23 @@ import com.yanzhong.app.data.remote.TokenStore
 import com.yanzhong.app.data.remote.UpdateIdentityReq
 import com.yanzhong.app.data.remote.apiErrorMessage
 import com.yanzhong.app.data.remote.refreshIdentity
-import com.yanzhong.app.data.util.compressImageToBase64
+import com.yanzhong.app.data.util.bitmapToBase64
+import com.yanzhong.app.data.util.decodeBitmapForCrop
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 data class EditProfileUiState(
     val nickname: String = "", val signature: String = "", val gender: String? = null,
     val birthday: String = "", val selectedPreset: String? = null, val customAvatar: String? = null,
-    val loading: Boolean = true, val saving: Boolean = false, val error: String = "", val saved: Boolean = false
+    val loading: Boolean = true, val saving: Boolean = false, val error: String = "", val saved: Boolean = false,
+    /** 裁剪页源图;非空即展示全屏裁剪 */
+    val cropSource: Bitmap? = null
 )
 
 class EditProfileViewModel(app: Application) : AndroidViewModel(app) {
@@ -47,10 +53,27 @@ class EditProfileViewModel(app: Application) : AndroidViewModel(app) {
     fun pickPreset(key: String) { _ui.update { it.copy(selectedPreset = key, customAvatar = null, error = "") } }
     fun clearAvatar() { _ui.update { it.copy(selectedPreset = null, customAvatar = null, error = "") } }
 
-    fun uploadAvatar(uri: Uri) {
-        val base64 = compressImageToBase64(getApplication(), uri, 512, 85)
-        if (base64 == null) { _ui.update { it.copy(error = "这张图读不出来,换一张试试") } }
-        else _ui.update { it.copy(customAvatar = base64, selectedPreset = null, error = "") }
+    /** 相册/相机选完图:下采样并转正后进裁剪页。 */
+    fun startAvatarCrop(uri: Uri) {
+        viewModelScope.launch {
+            val bitmap = withContext(Dispatchers.IO) { decodeBitmapForCrop(getApplication(), uri) }
+            if (bitmap == null) {
+                _ui.update { it.copy(error = "这张图读不出来,换一张试试") }
+            } else {
+                _ui.update { it.copy(cropSource = bitmap, error = "") }
+            }
+        }
+    }
+
+    fun cancelAvatarCrop() { _ui.update { it.copy(cropSource = null) } }
+
+    /** 裁剪确认:压 512 方图 → base64 即时预览,仍随「保存」一起提交。 */
+    fun applyCroppedAvatar(bitmap: Bitmap) {
+        val base64 = bitmapToBase64(bitmap)
+        _ui.update {
+            if (base64 == null) it.copy(cropSource = null, error = "头像处理失败,换一张试试")
+            else it.copy(cropSource = null, customAvatar = base64, selectedPreset = null, error = "")
+        }
     }
 
     fun save() {

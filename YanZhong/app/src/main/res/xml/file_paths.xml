@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="updates" path="updates/" />
+    <!-- 拍照换头像:系统相机把原图写进应用缓存,裁剪前再读回 -->
+    <cache-path name="avatar" path="avatar/" />
 </paths>
