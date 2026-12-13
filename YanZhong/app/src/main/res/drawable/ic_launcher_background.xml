@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标背景:取自图标本体的紫→粉渐变,前景日历盖住可视区 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:angle="315"
+        android:startColor="#5B40C2"
+        android:endColor="#FEADBD"
+        android:type="linear" />
+</shape>
