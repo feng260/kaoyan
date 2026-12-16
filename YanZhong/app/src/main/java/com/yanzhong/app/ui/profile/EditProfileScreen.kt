@@ -82,7 +82,6 @@ fun EditProfileScreen(padding: PaddingValues, navController: NavHostController) 
                     state.selectedPreset, state.customAvatar, 96.dp,
                     modifier = Modifier.clip(CircleShape).clickable { showAvatarSheet = true }
                 )
-                TextAction(text = "更换头像", onClick = { showAvatarSheet = true })
                 AnimatedVisibility(
                     visible = state.loading,
                     enter = fadeIn(tween(AppMotion.State)) + expandVertically(tween(AppMotion.State)),
@@ -182,6 +181,17 @@ fun EditProfileScreen(padding: PaddingValues, navController: NavHostController) 
                     title = "选择预设头像", icon = AppIcons.Sparkles,
                     onClick = { showPresets = !showPresets }
                 )
+                if (state.customAvatar != null || state.selectedPreset != null) {
+                    RowDivider()
+                    ListRow(
+                        title = "移除头像", icon = AppIcons.Delete,
+                        onClick = {
+                            vm.clearAvatar()
+                            showAvatarSheet = false
+                            showPresets = false
+                        }
+                    )
+                }
             }
             AnimatedVisibility(
                 visible = showPresets,
@@ -206,20 +216,6 @@ fun EditProfileScreen(padding: PaddingValues, navController: NavHostController) 
                         }
                     }
                 }
-            }
-            if (state.customAvatar != null || state.selectedPreset != null) {
-                Spacer(Modifier.height(12.dp))
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TextAction(text = "移除头像", danger = true, onClick = {
-                        vm.clearAvatar()
-                        showAvatarSheet = false
-                        showPresets = false
-                    })
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextAction(text = "取消", onClick = { showAvatarSheet = false; showPresets = false })
             }
         }
     }
