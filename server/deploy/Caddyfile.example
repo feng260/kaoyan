@@ -21,3 +21,10 @@ api.sunpush.top {
 
 	header Strict-Transport-Security "max-age=31536000"
 }
+
+# 腾讯云备案整改:www/主域等未做网站备案的域名一律拒绝。
+# 不加此块时 Caddy 会对未知 Host 返回内置欢迎页(HTTP 200),被备案扫描判定为"未备案开站"。
+# ACME 证书签发/续期的 HTTP-01 挑战由 Caddy 内部优先处理,不受影响。
+:80 {
+	respond 444
+}
