@@ -2,8 +2,11 @@ package com.yanzhong.app.data.remote
 
 import java.net.SocketTimeoutException
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
@@ -36,6 +39,29 @@ class ApiErrorTest {
         assertEquals("连接超时，请检查服务器地址和网络", SocketTimeoutException().apiErrorMessage())
     }
 
+    @Test
+    fun retryAfterIsParsedFromRateLimitedResponse() {
+        val error = httpErrorWithHeaders(429, """{"error":"RATE_LIMITED","message":"刚发过验证码,请 60 秒后再试"}""", "30")
+
+        assertEquals(30, error.retryAfterSeconds())
+        assertEquals("刚发过验证码,请 60 秒后再试", error.apiErrorMessage())
+    }
+
+    @Test
+    fun retryAfterIsNullWithoutHeader() {
+        assertNull(httpError(429, "").retryAfterSeconds())
+    }
+
+    @Test
+    fun retryAfterIsNullForInvalidValue() {
+        assertNull(httpErrorWithHeaders(429, "", "soon").retryAfterSeconds())
+    }
+
+    @Test
+    fun retryAfterIsNullForNonHttpErrors() {
+        assertNull(SocketTimeoutException().retryAfterSeconds())
+    }
+
     private fun httpError(code: Int, body: String): HttpException =
         HttpException(
             Response.error<Unit>(
@@ -43,4 +69,17 @@ class ApiErrorTest {
                 body.toResponseBody("application/json".toMediaType())
             )
         )
+
+    private fun httpErrorWithHeaders(code: Int, body: String, retryAfter: String): HttpException {
+        val raw = okhttp3.Response.Builder()
+            .code(code)
+            .message("")
+            .protocol(Protocol.HTTP_1_1)
+            .request(Request.Builder().url("https://api.example.com/api/v1/auth/email/code").build())
+            .header("Retry-After", retryAfter)
+            .build()
+        return HttpException(
+            Response.error<Unit>(body.toResponseBody("application/json".toMediaType()), raw)
+        )
+    }
 }

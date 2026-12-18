@@ -56,18 +56,21 @@ const resetSchema = z.object({
   newPassword: z.string().min(8).max(64),
 })
 
-const codeIpLimit = rateLimit({ name: 'email-code-ip', max: 10, windowMs: 60 * 60_000 })
-const codeEmailLimit = rateLimit({
+// 导出仅供限流链测试断言中间件顺序,业务代码不应绕过路由直接使用
+export const codeIpLimit = rateLimit({ name: 'email-code-ip', max: 10, windowMs: 60 * 60_000 })
+export const codeEmailLimit = rateLimit({
   name: 'email-code-email',
   max: 3,
   windowMs: 60 * 60_000,
   key: ctx => accountKey(bodyField(ctx, 'email')),
+  message: '该邮箱 1 小时内最多获取 3 次验证码,请稍后再试',
 })
-const codeCooldown = rateLimit({
+export const codeCooldown = rateLimit({
   name: 'email-code-cooldown',
   max: 1,
   windowMs: 60_000,
   key: ctx => accountKey(bodyField(ctx, 'email')),
+  message: '刚发过验证码,请 60 秒后再试',
 })
 const forgotIpLimit = rateLimit({ name: 'forgot-ip', max: 10, windowMs: 60 * 60_000 })
 const forgotEmailLimit = rateLimit({
@@ -93,7 +96,9 @@ const loginSchema = z.object({
   rememberMe: z.boolean().optional(),
 })
 
-router.post('/email/code', codeIpLimit, codeEmailLimit, codeCooldown, async ctx => {
+// 冷却必须排在最前:被冷却拦下的连点若先经过邮箱/IP 小时桶,
+// 会把「没真正发出邮件」的重试也算成已发送,3 次连点就能把人锁死一小时
+router.post('/email/code', codeCooldown, codeEmailLimit, codeIpLimit, async ctx => {
   const body = emailCodeSchema.parse(ctx.request.body)
   await authService.requestRegisterCode(body)
   ctx.body = { sent: true }

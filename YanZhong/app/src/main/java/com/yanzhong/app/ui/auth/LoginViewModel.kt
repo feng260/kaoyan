@@ -15,6 +15,7 @@ import com.yanzhong.app.data.remote.ResetReq
 import com.yanzhong.app.data.remote.TokenStore
 import com.yanzhong.app.data.remote.apiErrorMessage
 import com.yanzhong.app.data.remote.effectiveServerUrl
+import com.yanzhong.app.data.remote.retryAfterSeconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -129,14 +130,21 @@ class LoginViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 startCountdown(register = true)
             }, { e ->
-                _ui.update { it.copy(codeBusy = false, message = "发送失败:${e.apiErrorMessage()}", messageIsError = true) }
+                val retry = e.retryAfterSeconds()
+                if (retry != null) {
+                    // 429:服务端已说明多久后能再发,按钮进入倒计时防止连点把额度耗尽
+                    _ui.update { it.copy(codeBusy = false, message = e.apiErrorMessage(), messageIsError = true) }
+                    startCountdown(register = true, seconds = retry)
+                } else {
+                    _ui.update { it.copy(codeBusy = false, message = "发送失败:${e.apiErrorMessage()}", messageIsError = true) }
+                }
             })
         }
     }
 
-    private fun startCountdown(register: Boolean) {
+    private fun startCountdown(register: Boolean, seconds: Int = 60) {
         viewModelScope.launch {
-            for (remaining in 60 downTo 1) {
+            for (remaining in seconds downTo 1) {
                 _ui.update {
                     if (register) it.copy(codeCountdown = remaining)
                     else it.copy(resetCountdown = remaining)
@@ -168,7 +176,13 @@ class LoginViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 startCountdown(register = false)
             }, { e ->
-                _ui.update { it.copy(forgotBusy = false, forgotMessage = "发送失败:${e.apiErrorMessage()}") }
+                val retry = e.retryAfterSeconds()
+                if (retry != null) {
+                    _ui.update { it.copy(forgotBusy = false, forgotMessage = e.apiErrorMessage()) }
+                    startCountdown(register = false, seconds = retry)
+                } else {
+                    _ui.update { it.copy(forgotBusy = false, forgotMessage = "发送失败:${e.apiErrorMessage()}") }
+                }
             })
         }
     }

@@ -40,6 +40,8 @@ export type RateLimitOptions = {
   windowMs: number
   /** 不传则按真实 IP;传了则完全由调用方决定作用域 */
   key?: (ctx: Context) => string
+  /** 429 时的用户可见文案;不同原因(冷却/小时上限)应各自说明,便于用户知道等多久 */
+  message?: string
 }
 
 export function rateLimit(opts: RateLimitOptions) {
@@ -53,7 +55,7 @@ export function rateLimit(opts: RateLimitOptions) {
     } else if (b.count >= opts.max) {
       ctx.status = 429
       ctx.set('Retry-After', String(Math.ceil((b.resetAt - now) / 1000)))
-      ctx.body = { error: 'RATE_LIMITED', message: '请求过于频繁,请稍后再试' }
+      ctx.body = { error: 'RATE_LIMITED', message: opts.message ?? '请求过于频繁,请稍后再试' }
       return
     } else {
       b.count++

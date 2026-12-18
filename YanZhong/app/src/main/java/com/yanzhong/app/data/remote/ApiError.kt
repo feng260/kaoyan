@@ -36,3 +36,8 @@ private fun HttpException.serverMessage(): String? {
         Json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.contentOrNull
     }.getOrNull()?.takeIf { it.isNotBlank() }
 }
+
+/** 429 响应里的 Retry-After 秒数;非 429、缺头或值非法时返回 null */
+fun Throwable.retryAfterSeconds(): Int? = (this as? HttpException)
+    ?.response()?.headers()?.get("Retry-After")
+    ?.toIntOrNull()?.takeIf { it > 0 }
