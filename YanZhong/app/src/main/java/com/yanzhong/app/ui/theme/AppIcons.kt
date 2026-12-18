@@ -38,6 +38,7 @@ import com.composables.icons.lucide.Key
 import com.composables.icons.lucide.Keyboard
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.LockOpen
+import com.composables.icons.lucide.Mail
 import com.composables.icons.lucide.Medal
 import com.composables.icons.lucide.MessageSquare
 import com.composables.icons.lucide.Moon
@@ -151,6 +152,7 @@ object AppIcons {
     val RotateCcw: ImageVector = Lucide.RotateCcw
     val Info: ImageVector = Lucide.Info
     val Key: ImageVector = Lucide.Key
+    val Mail: ImageVector = Lucide.Mail
     val GraduationCap: ImageVector = Lucide.GraduationCap
     val Camera: ImageVector = Lucide.Camera
     val Gallery: ImageVector = Lucide.Image

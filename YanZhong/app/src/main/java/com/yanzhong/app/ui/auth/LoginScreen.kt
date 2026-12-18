@@ -126,7 +126,7 @@ fun LoginScreen() {
                         value = state.username,
                         onValueChange = { value -> vm.update { it.copy(username = value) } },
                         label = "用户名",
-                        placeholder = "3-32 位，中英文、数字或下划线",
+                        placeholder = "3-32 位,中英文、数字或下划线",
                         icon = AppIcons.TabMine,
                         imeAction = ImeAction.Next
                     )
@@ -138,7 +138,7 @@ fun LoginScreen() {
                         onValueChange = { value -> vm.update { it.copy(password = value) } },
                         label = "密码",
                         placeholder = if (state.registerMode) "至少 8 位" else "请输入密码",
-                        icon = AppIcons.Key,
+                        icon = AppIcons.Lock,
                         password = !passwordVisible,
                         trailing = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -162,7 +162,7 @@ fun LoginScreen() {
                             TextButton(
                                 onClick = { vm.openForgot() },
                                 modifier = Modifier.align(Alignment.End)
-                            ) { Text("忘记密码？") }
+                            ) { Text("忘记密码?") }
                         }
                     }
 
@@ -179,48 +179,52 @@ fun LoginScreen() {
                                 onValueChange = { value -> vm.update { it.copy(confirm = value) } },
                                 label = "确认密码",
                                 placeholder = "再次输入密码",
-                                icon = AppIcons.ShieldCheck,
+                                icon = AppIcons.Lock,
                                 password = true,
                                 imeAction = ImeAction.Next
                             )
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(20.dp))
+                            FormSectionTitle("邮箱验证")
+                            Spacer(Modifier.height(8.dp))
                             AuthTextField(
                                 value = state.email,
                                 onValueChange = { value -> vm.update { it.copy(email = value) } },
                                 label = "邮箱",
                                 placeholder = "用于接收验证码与找回密码",
-                                icon = AppIcons.TabMine,
+                                icon = AppIcons.Mail,
                                 keyboardType = KeyboardType.Email,
                                 imeAction = ImeAction.Next
                             )
                             Spacer(Modifier.height(12.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f)) {
-                                    AuthTextField(
-                                        value = state.emailCode,
-                                        onValueChange = { value -> vm.update { it.copy(emailCode = value) } },
-                                        label = "邮箱验证码",
-                                        placeholder = "6 位数字",
-                                        icon = AppIcons.ShieldCheck,
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = ImeAction.Next
-                                    )
+                            AuthTextField(
+                                value = state.emailCode,
+                                onValueChange = { value -> vm.update { it.copy(emailCode = value) } },
+                                label = "邮箱验证码",
+                                placeholder = "6 位数字",
+                                icon = AppIcons.ShieldCheck,
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next,
+                                // 发送按钮收进字段尾部:不再和输入框抢一行,窄屏也不折行
+                                trailing = {
+                                    TextButton(
+                                        onClick = vm::requestRegisterCode,
+                                        enabled = !state.codeBusy && state.codeCountdown == 0,
+                                        contentPadding = PaddingValues(horizontal = 10.dp)
+                                    ) {
+                                        Text(
+                                            when {
+                                                state.codeBusy -> "发送中…"
+                                                state.codeCountdown > 0 -> "${state.codeCountdown}s"
+                                                else -> "获取验证码"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                TextButton(
-                                    onClick = vm::requestRegisterCode,
-                                    enabled = !state.codeBusy && state.codeCountdown == 0
-                                ) {
-                                    Text(
-                                        when {
-                                            state.codeBusy -> "发送中…"
-                                            state.codeCountdown > 0 -> "${state.codeCountdown}s"
-                                            else -> "获取验证码"
-                                        }
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            FormSectionTitle("邀请码")
+                            Spacer(Modifier.height(8.dp))
                             AuthTextField(
                                 value = state.inviteCode,
                                 onValueChange = { value -> vm.update { it.copy(inviteCode = value) } },
@@ -255,7 +259,7 @@ fun LoginScreen() {
                     if (!state.registerMode) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "没有账号？点击上方“注册”即可创建",
+                            "没有账号?点上方「注册」即可创建",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant
                         )
@@ -468,6 +472,16 @@ private fun BrandHeader(registerMode: Boolean) {
             )
         }
     }
+}
+
+/** 表单分组标题:注册字段多,把「邮箱验证 / 邀请码」分开,长表单不再糊成一片 */
+@Composable
+private fun FormSectionTitle(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
