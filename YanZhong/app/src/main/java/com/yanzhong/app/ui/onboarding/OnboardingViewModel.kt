@@ -1,6 +1,7 @@
 package com.yanzhong.app.ui.onboarding
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -211,6 +212,18 @@ internal fun validateSubjectStep(
 /** 问卷总步数:目标与考期 → 正式科目 → 节奏与短板 → 真实空闲 */
 const val ONBOARDING_STEPS = 4
 
+/** 本机记下「哪个账号明确跳过了首次问卷」;跳过不是账号事实,只免掉同一台设备上的再次拦截 */
+private const val PREF_SKIPPED_ACCOUNT = "skipped_account"
+
+/**
+ * 这个账号是不是明确跳过过首次问卷。
+ *
+ * 换账号登录不能继承上一位的跳过;任一为空都按「没跳过」处理——
+ * 多问一次最多烦人一下,少问一次就是把问卷藏起来。
+ */
+internal fun isSurveySkipped(skippedAccount: String?, currentAccount: String?): Boolean =
+    !skippedAccount.isNullOrBlank() && skippedAccount == currentAccount
+
 /** 周一~周日,给格子当行头 */
 internal val WEEKDAY_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 
@@ -366,6 +379,9 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(OnboardingUiState(examDate = suggestedExamDate(TARGET_TYPES.first())))
     val state: StateFlow<OnboardingUiState> = _ui
 
+    /** 跳过问卷的本机标记;不进 DataStore 云同步凭证,它只是这台设备上的体验偏好 */
+    private val onboardingPrefs = app.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+
     /** 本地已有科目名:追加在题型预设之后供选择(预设在前,见 subjectOptionsFor) */
     private var localSubjectNames: List<String> = emptyList()
 
@@ -440,6 +456,14 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
                     // 档案里带着用户真实的考期:顺手把本地倒计时节点的日子对齐一次,
                     // 免得首页一直显示首启预置的那个占位日期
                     runCatching { repo.syncExamCountdown(p.targetType, p.examDate) }
+                    _ui.update { s -> s.copy(phase = OnboardingPhase.SUCCESS, profile = p) }
+                } else if (!manage && isSurveySkipped(
+                        onboardingPrefs.getString(PREF_SKIPPED_ACCOUNT, null),
+                        runCatching { TokenStore.currentUsername() }.getOrNull()
+                    )
+                ) {
+                    // 本人上次明确跳过了问卷:进门不再拦人。档案还是缺的,
+                    // 补填留给「生成计划」时的面谈入口(NEED_PROFILE)或「我的 → 备考档案」
                     _ui.update { s -> s.copy(phase = OnboardingPhase.SUCCESS, profile = p) }
                 } else {
                     // 老账号可能只有半份档案:能回填的全部回填,别让人重填一遍
@@ -532,6 +556,25 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(step = (it.step - 1).coerceAtLeast(0), message = "", messageIsError = false) }
     }
 
+    /**
+     * 用户选择先不填问卷,直接开始用。
+     *
+     * 档案缺失只影响「排 AI 计划」,不挡本机计划与计时。跳过按账号记在本机,
+     * 下次启动不再拿同一份问卷拦同一个人;之后去生成计划时,
+     * 面谈入口会要求先补齐(PlanInterviewScreen 的 NEED_PROFILE)。
+     */
+    fun skipOnboarding() {
+        if (_ui.value.phase == OnboardingPhase.SUBMITTING) return
+        _ui.update {
+            it.copy(phase = OnboardingPhase.SUCCESS, message = "", messageIsError = false)
+        }
+        viewModelScope.launch {
+            runCatching { TokenStore.currentUsername() }.getOrNull()?.let { name ->
+                onboardingPrefs.edit().putString(PREF_SKIPPED_ACCOUNT, name).apply()
+            }
+        }
+    }
+
     /** 旧入口只保存档案，计划必须经面谈和草稿确认。 */
     fun submit() = saveProfileOnly()
 
@@ -581,6 +624,8 @@ class OnboardingViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { ApiClient.api().putProfile(body) }.fold({ saved ->
                 // 档案落库即完成:计划由「AI 面谈 → 生成」这条独立的路去产生
                 // 考期同时落到本地倒计时节点,首页显示的是用户自己填的日子
+                // 档案已经全了,跳过标记没有意义了,顺手清掉
+                onboardingPrefs.edit().remove(PREF_SKIPPED_ACCOUNT).apply()
                 runCatching { repo.syncExamCountdown(s.targetType, s.examDate) }
                 // 本地科目与确认结果对齐:确认的建出来,历史预置的考研科目(未被真实使用)清掉。
                 // 「我的」页头像下的科目标志、问卷的科目候选,读的都是本地科目 —— 必须对齐。

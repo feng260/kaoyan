@@ -107,6 +107,7 @@ import java.time.ZoneOffset
 fun OnboardingScreen(vm: OnboardingViewModel, modifier: Modifier = Modifier) {
     val state by vm.state.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
+    var showSkipDialog by remember { mutableStateOf(false) }
     // 换一步就回到题头:上一屏停在最底下时,"下一步"后不该让人从半截开始读
     LaunchedEffect(state.step) { scrollState.scrollTo(0) }
 
@@ -119,6 +120,25 @@ fun OnboardingScreen(vm: OnboardingViewModel, modifier: Modifier = Modifier) {
     ) {
         if (state.quotaExhausted) {
             QuotaExhaustedDialog(onGoSettings = null, onDismiss = vm::dismissQuotaDialog)
+        }
+        if (showSkipDialog) {
+            // 误触「跳过」会丢掉已答的几屏,所以先问一句;文案只承诺真做得到的事
+            AlertDialog(
+                onDismissRequest = { showSkipDialog = false },
+                title = { Text("先跳过这份问卷?") },
+                text = {
+                    Text("跳过后 App 照常可用,本机计划不受影响。生成计划前需要补齐这份档案,到时候在「计划」页补上就行,也可以随时从「我的 → 备考档案」进来。")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showSkipDialog = false
+                        vm.skipOnboarding()
+                    }) { Text("先跳过") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSkipDialog = false }) { Text("继续填") }
+                }
+            )
         }
         Column(
             modifier = Modifier
@@ -136,7 +156,13 @@ fun OnboardingScreen(vm: OnboardingViewModel, modifier: Modifier = Modifier) {
                     title = stepTitle(state.step),
                     onBack = if (state.step > 0) vm::back else null,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                )
+                ) {
+                    TextAction(
+                        text = "跳过",
+                        onClick = { showSkipDialog = true },
+                        enabled = !state.busy
+                    )
+                }
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -175,11 +201,15 @@ fun OnboardingScreen(vm: OnboardingViewModel, modifier: Modifier = Modifier) {
                         },
                         label = "onboarding-step"
                     ) { step ->
-                        when (step) {
-                            0 -> StepTarget(state, vm)
-                            1 -> StepSubjects(state, vm)
-                            2 -> StepRhythm(state, vm)
-                            else -> StepFacts(state, vm)
+                        // 必须用 Column 包住:AnimatedContent 内部是 Box,
+                        // 直接平铺会让本步的十几个节点(标题/胶囊/日期框…)全叠在左上角
+                        Column(Modifier.fillMaxWidth()) {
+                            when (step) {
+                                0 -> StepTarget(state, vm)
+                                1 -> StepSubjects(state, vm)
+                                2 -> StepRhythm(state, vm)
+                                else -> StepFacts(state, vm)
+                            }
                         }
                     }
                 }
