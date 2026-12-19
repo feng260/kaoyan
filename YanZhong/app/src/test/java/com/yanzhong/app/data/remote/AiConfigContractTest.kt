@@ -18,6 +18,7 @@ class AiConfigContractTest {
         assertFalse(config.byokAvailable)
         assertNull(config.byok)
         assertEquals(0L, config.quota.balance)
+        assertEquals(0L, config.quota.checkinReward)
         assertFalse(config.quota.checkedInToday)
         assertTrue(config.providers.isEmpty())
         assertEquals(0L, config.estimate.planGenerateTokens)

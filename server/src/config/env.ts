@@ -26,6 +26,13 @@ function positiveNumber(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
+/** 允许 0 的非负数;空串/非法/负数一律回退默认值(注意 Number('') === 0,必须先判空) */
+export function nonNegativeNumber(value: string | undefined, fallback: number): number {
+  if (value === undefined || value.trim() === '') return fallback
+  const n = Number(value)
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+
 export const env = {
   port: Number(process.env.PORT ?? 3000),
   nodeEnv: process.env.NODE_ENV ?? 'development',
@@ -93,8 +100,11 @@ export const env = {
     keySecret: process.env.AI_KEY_SECRET ?? '',
     /** 灰度开关:false 时照常发额度与扣减,但不拦截 */
     quotaEnabled: (process.env.AI_QUOTA_ENABLED ?? 'false') === 'true',
-    welcomeTokens: positiveNumber(process.env.AI_WELCOME_TOKENS, 3_000_000),
-    checkinTokens: positiveNumber(process.env.AI_CHECKIN_TOKENS, 500_000),
+    welcomeTokens: positiveNumber(process.env.AI_WELCOME_TOKENS, 1_000_000),
+    /** 0 = 关闭签到送额度(签到接口直接拒发) */
+    checkinTokens: nonNegativeNumber(process.env.AI_CHECKIN_TOKENS, 0),
+    /** 站长模型每自然月(固定北京时间)可消耗的 token 上限;0 = 预算为 0,全站只允许 BYOK */
+    ownerMonthlyTokenLimit: nonNegativeNumber(process.env.AI_OWNER_MONTHLY_TOKEN_LIMIT, 20_000_000),
     quotaCap: positiveNumber(process.env.AI_QUOTA_CAP, 5_000_000),
     checkinMinIntervalHours: positiveNumber(process.env.AI_CHECKIN_MIN_INTERVAL_HOURS, 20),
   },

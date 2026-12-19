@@ -23,6 +23,11 @@ export function isQuotaBlocked(mode: AiMode, balance: number, quotaEnabled: bool
   return mode === 'owner' && quotaEnabled && balance <= 0
 }
 
+/** 站长月度预算到线:只拦 owner;limit = 0 视为本月预算为 0(全站只允许 BYOK) */
+export function isOwnerBudgetExhausted(mode: AiMode, monthlyTokens: number, limit: number): boolean {
+  return mode === 'owner' && monthlyTokens >= limit
+}
+
 export function quotaView(input: QuotaView): QuotaView {
   return {
     balance: input.balance,

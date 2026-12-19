@@ -189,6 +189,16 @@ export async function getTodayTotalTokens(now = new Date()): Promise<number> {
   return agg._sum.totalTokens ?? 0
 }
 
+/** 站长模型当月已用 token:固定按北京时间自然月(UTC+8),不受客户端时区影响 */
+export async function getOwnerMonthlyTokens(now = new Date()): Promise<number> {
+  const since = monthStartForOffset(now, 480)
+  const agg = await prisma.llmUsage.aggregate({
+    where: { source: 'owner', createdAt: { gte: since } },
+    _sum: { totalTokens: true },
+  })
+  return agg._sum.totalTokens ?? 0
+}
+
 export async function getAdminUsage(days: number, now = new Date()): Promise<AdminUsage> {
   const clamped = clampAdminDays(days)
   const from = new Date(now.getTime() - clamped * DAY_MS)

@@ -85,8 +85,10 @@ object Routes {
     const val ACCOUNT = "account"
     /** 编辑个人资料子页:头像、昵称、签名、性别、生日 */
     const val EDIT_PROFILE = "edit_profile"
-    /** AI 设置子页:额度卡片、每日签到、自带 API Key */
+    /** AI 设置子页:额度卡片、自带 API Key */
     const val AI_SETTINGS = "ai_settings"
+    /** 获取 API Key 指引子页:三步图文 + 厂商官网入口 */
+    const val API_KEY_GUIDE = "api_key_guide"
     /**
      * 制定/调整备考档案页。
      *
@@ -150,6 +152,7 @@ fun YanZhongAppRoot(startDestination: String = Routes.HOME) {
     val currentRoute = backStack?.destination?.route
     val deepPage = currentRoute == Routes.SUPERMODE || currentRoute == Routes.ACCOUNT ||
         currentRoute == Routes.EDIT_PROFILE || currentRoute == Routes.AI_SETTINGS ||
+        currentRoute == Routes.API_KEY_GUIDE ||
         currentRoute == Routes.PLAN_SETUP || currentRoute == Routes.PLAN_HISTORY ||
         currentRoute == Routes.PLAN_INTERVIEW || currentRoute == Routes.PLAN_DOCUMENT ||
         currentRoute?.startsWith("apppicker") == true
@@ -228,6 +231,9 @@ fun YanZhongAppRoot(startDestination: String = Routes.HOME) {
                             }
                             composable(Routes.AI_SETTINGS) {
                                 com.yanzhong.app.ui.ai.AiSettingsScreen(padding, navController)
+                            }
+                            composable(Routes.API_KEY_GUIDE) {
+                                com.yanzhong.app.ui.ai.ApiKeyGuideScreen(padding, navController)
                             }
                             composable(
                                 Routes.PLAN_SETUP,

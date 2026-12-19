@@ -124,7 +124,7 @@ data class InterviewUiState(
     /** 本月累计与按功能分项:用量弹层用 */
     val monthUsage: UsageSummaryDto? = null,
     val usageByFeature: List<AiUsageFeatureDto> = emptyList(),
-    /** AI 入口被额度拦下(402):弹「去签到 / 填 Key」对话框,而不是只显示一句错误 */
+    /** AI 入口被额度拦下(402):弹「去填 API Key」对话框,而不是只显示一句错误 */
     val quotaExhausted: Boolean = false,
     /** 今日剩余额度;旧服务端不返回时为 null,用量弹层整行隐藏 */
     val todayQuota: AiQuotaDto? = null,
@@ -543,7 +543,7 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
         }, { e ->
             val error = e.planServerError()
             when {
-                error?.code == "AI_QUOTA_EXCEEDED" -> {
+                error?.isQuotaExhausted() == true -> {
                     resetGenerationProgress()
                     _ui.update { it.copy(quotaExhausted = true) }
                 }
@@ -929,7 +929,7 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
      * 手动压缩早期对话:把除最近 4 条外的消息交给服务端折进摘要。
      * 成功才前移游标并更新摘要/占用;失败(含摘要模型抖动)保留原状态,只在面板内提示重试——
      * 绝不写对话轮次的 [InterviewUiState.error](那条的「重试」是重发一轮,对压缩没有意义)。
-     * 额度耗尽(402)走现有 quota 弹层,给签到/填 Key 的出路。
+     * 额度耗尽(402)走现有 quota 弹层,给填 API Key 的出路。
      */
     fun compressMemory() {
         val s = _ui.value

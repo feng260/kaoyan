@@ -46,6 +46,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import com.yanzhong.app.data.remote.ByokDto
 import com.yanzhong.app.data.remote.ProviderDto
+import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
 import com.yanzhong.app.ui.theme.AppIcons
 import com.yanzhong.app.ui.theme.AppSelectField
@@ -110,6 +111,14 @@ fun AiSettingsScreen(padding: PaddingValues, navController: NavHostController) {
             SectionHeader("自带 API Key", meta = if (state.mode == "byok") "使用中" else null)
             Spacer(Modifier.height(8.dp))
             ByokCard(state, vm)
+            if (state.byokAvailable) {
+                Spacer(Modifier.height(6.dp))
+                TextAction(
+                    text = "如何获取 API Key",
+                    onClick = { navController.navigate(Routes.API_KEY_GUIDE) { launchSingleTop = true } },
+                    icon = AppIcons.Info
+                )
+            }
         }
     }
 }
@@ -162,7 +171,7 @@ private fun ModeCard(state: AiSettingsUiState, vm: AiSettingsViewModel) {
             text = when {
                 !state.byokAvailable -> "服务端还没开启自带 Key 功能，现在只能用日拱的模型。"
                 state.mode == "byok" -> "AI 调用走你自己的账户，不消耗额度。"
-                else -> "AI 调用消耗额度，额度用完可以签到补充，或改用自己的 Key。"
+                else -> "AI 调用消耗额度，免费额度用完后可在下方填写自己的 API Key 继续使用。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -236,16 +245,18 @@ private fun QuotaCard(state: AiSettingsUiState, vm: AiSettingsViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Spacer(Modifier.height(16.dp))
-        if (state.quota.checkedInToday) {
-            CheckedInStrip(reward = state.quota.checkinReward)
-        } else {
-            PrimaryButton(
-                text = AiQuotaFormat.checkinButtonText(false, state.quota.checkinReward),
-                onClick = vm::checkin,
-                enabled = !state.checkingIn && state.quota.cap > 0,
-                loading = state.checkingIn
-            )
+        if (state.quota.checkinReward > 0) {
+            Spacer(Modifier.height(16.dp))
+            if (state.quota.checkedInToday) {
+                CheckedInStrip(reward = state.quota.checkinReward)
+            } else {
+                PrimaryButton(
+                    text = AiQuotaFormat.checkinButtonText(false, state.quota.checkinReward),
+                    onClick = vm::checkin,
+                    enabled = !state.checkingIn && state.quota.cap > 0,
+                    loading = state.checkingIn
+                )
+            }
         }
     }
 }

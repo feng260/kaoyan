@@ -65,6 +65,8 @@ class AiSettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun checkin() {
+        // 签到送额度关闭时界面已隐藏按钮,这里再兜一层不发请求
+        if (_ui.value.quota.checkinReward <= 0) return
         viewModelScope.launch {
             _ui.update { it.copy(checkingIn = true, message = "", error = "") }
             runCatching { ApiClient.api().checkin(deviceUtcOffsetMinutes()) }

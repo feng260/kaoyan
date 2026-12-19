@@ -1,6 +1,7 @@
 /**
  * 自带 Key 的厂商预设:选中后自动填接口地址与推荐模型名。
  * 模型名以各厂商官方文档为准,新增或改名时先核对文档再改这里。
+ * 新增/改名厂商时同步更新客户端 YanZhong 的 ui/ai/ApiKeyGuide.kt(获取 Key 指引页静态清单)。
  */
 export type ByokProvider = {
   id: string

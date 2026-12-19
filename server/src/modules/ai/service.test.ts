@@ -242,6 +242,31 @@ test('签到:余额到封顶时发 0 并标记 capped,仍记录签到', async ()
   assert.equal(state.ledger[0].userGuid, 'u1')
 })
 
+test('签到:关闭(AI_CHECKIN_TOKENS=0)时抛 403 AI_CHECKIN_DISABLED,不发额度不落记录', async () => {
+  const { env } = await import('../../config/env')
+  const original = env.ai.checkinTokens
+  env.ai.checkinTokens = 0
+  try {
+    const { createAiService } = await loadService()
+    const { db, state } = createFakeDb()
+    seedUser(state, 'u1', 1_000)
+    const service = createAiService(db, {})
+    await assert.rejects(
+      service.checkin('u1', 480, new Date('2026-12-09T02:00:00Z')),
+      (err: any) => err.status === 403 && err.code === 'AI_CHECKIN_DISABLED' &&
+        err.message === '签到领额度已关闭，请在 AI 设置中填写自己的 API Key 继续使用',
+    )
+    assert.equal(state.users[0].aiQuotaBalance, 1_000)
+    assert.equal(state.checkins.length, 0)
+    assert.equal(state.ledger.length, 0)
+    // /ai/config 同口径:checkinReward 为 0
+    const view = await service.getQuotaView('u1', 480, new Date('2026-12-09T02:00:00Z'))
+    assert.equal(view.checkinReward, 0)
+  } finally {
+    env.ai.checkinTokens = original
+  }
+})
+
 test('扣减:不会扣成负数,并写流水', async () => {
   const { createAiService } = await loadService()
   const { db, state } = createFakeDb()

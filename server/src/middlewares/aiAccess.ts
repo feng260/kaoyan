@@ -1,6 +1,7 @@
 import { Context, Next } from 'koa'
 import { ApiError } from './error'
-import { isQuotaBlocked, type QuotaView } from '../modules/ai/quota'
+import { env } from '../config/env'
+import { isOwnerBudgetExhausted, isQuotaBlocked, type QuotaView } from '../modules/ai/quota'
 import type { ResolvedLlmConfig } from '../shared/llm/usage'
 
 export type AiAccess = {
@@ -17,6 +18,8 @@ declare module 'koa' {
 
 export type AiAccessDeps = {
   resolveAccess?: (userGuid: string, utcOffsetMinutes: number) => Promise<AiAccess>
+  /** 站长模型当月已用 token;单测注入内存桩,不连库 */
+  ownerMonthlyTokens?: () => Promise<number>
 }
 
 /**
@@ -26,7 +29,7 @@ export type AiAccessDeps = {
 const quotaEnabled = (): boolean => (process.env.AI_QUOTA_ENABLED ?? 'false') === 'true'
 
 /**
- * AI 入口的准入闸门:解析本次用哪套模型配置,并在额度耗尽时拦截。
+ * AI 入口的准入闸门:解析本次用哪套模型配置,并在个人额度耗尽或站长月度预算到线时拦截。
  * 必须注册在 requireAuth 之后、aiUsageMeter 之前。
  */
 export function aiAccessGate(deps: AiAccessDeps = {}) {
@@ -42,9 +45,20 @@ export function aiAccessGate(deps: AiAccessDeps = {}) {
     const access = await resolve(userGuid, offset)
     ctx.state.aiAccess = access
     if (isQuotaBlocked(access.mode, access.quota.balance, quotaEnabled())) {
-      throw new ApiError(402, 'AI_QUOTA_EXCEEDED', '免费额度已用完,签到或填写自己的 API Key 后可继续使用', {
+      throw new ApiError(402, 'AI_QUOTA_EXCEEDED', '免费额度已用完，请在 AI 设置中填写自己的 API Key 继续使用', {
         quota: access.quota,
       })
+    }
+    // 站长月度硬预算:只查/只拦 owner,BYOK 不受影响;只在请求入口查,在途任务不复查
+    if (access.mode === 'owner') {
+      const used = await (deps.ownerMonthlyTokens ?? defaultOwnerMonthlyTokens)()
+      const limit = env.ai.ownerMonthlyTokenLimit
+      if (isOwnerBudgetExhausted(access.mode, used, limit)) {
+        throw new ApiError(402, 'AI_OWNER_BUDGET_EXHAUSTED', '本月免费体验额度已用完，请在 AI 设置中填写自己的 API Key 继续使用', {
+          quota: access.quota,
+          budget: { usedTokens: used, limitTokens: limit },
+        })
+      }
     }
     await next()
   }
@@ -54,4 +68,10 @@ export function aiAccessGate(deps: AiAccessDeps = {}) {
 async function defaultResolveAccess(userGuid: string, utcOffsetMinutes = 480): Promise<AiAccess> {
   const { aiService } = await import('../modules/ai/service')
   return aiService.resolveAccess(userGuid, utcOffsetMinutes)
+}
+
+/** 生产默认的月度用量:动态引入避开中间件与 usage 模块的静态依赖 */
+async function defaultOwnerMonthlyTokens(): Promise<number> {
+  const { getOwnerMonthlyTokens } = await import('../modules/usage/service')
+  return getOwnerMonthlyTokens()
 }

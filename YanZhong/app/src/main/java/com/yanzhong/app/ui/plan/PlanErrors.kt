@@ -60,7 +60,8 @@ fun PlanServerError.friendlyPlanError(): String? = when (code) {
     "PLAN_GENERATION_FAILED" -> message.ifBlank { "这次生成的计划不合规，可回聊天补充信息后重试" }
     "PLAN_INTERVIEW_FAILED" -> message.ifBlank { "AI 这次没接上，稍后重试" }
     "AI_NOT_CONFIGURED", "AI_VISION_NOT_CONFIGURED" -> message.ifBlank { "服务端还没配置好 AI，请稍后再试" }
-    "AI_QUOTA_EXCEEDED" -> message.ifBlank { "免费额度已用完，签到或填自己的 API Key 后可继续" }
+    "AI_QUOTA_EXCEEDED" -> message.ifBlank { "免费额度已用完，请在 AI 设置中填写自己的 API Key 继续使用" }
+    "AI_OWNER_BUDGET_EXHAUSTED" -> message.ifBlank { "本月免费体验额度已用完，请在 AI 设置中填写自己的 API Key 继续使用" }
     "PLAN_NOT_FOUND" -> "相关计划已失效，请重新生成"
     else -> message.takeIf { it.isNotBlank() }
 }
@@ -169,5 +170,6 @@ internal fun briefPatchFromEdits(
     }
 }
 
-/** 额度耗尽:AI 入口被服务端 402 拦下时,UI 要给签到/填 Key 的出路,不能只弹一句错误 */
-fun PlanServerError.isQuotaExhausted(): Boolean = code == "AI_QUOTA_EXCEEDED"
+/** 额度耗尽或站长月度预算到线:AI 入口被服务端 402 拦下时,UI 要给填 Key 的出路,不能只弹一句错误 */
+fun PlanServerError.isQuotaExhausted(): Boolean =
+    code == "AI_QUOTA_EXCEEDED" || code == "AI_OWNER_BUDGET_EXHAUSTED"

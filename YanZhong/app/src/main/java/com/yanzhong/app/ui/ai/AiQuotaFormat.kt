@@ -29,8 +29,9 @@ object AiQuotaFormat {
 
     /** 「我的」页入口副标题;配置还没拉到或旧服务端没有该接口时退回静态文案 */
     fun entrySubtitle(config: AiConfigResp?): String = when {
-        config == null -> "额度、签到与自带 API Key"
+        config == null -> "额度与自带 API Key"
         config.mode == "byok" -> "使用自己的 Key"
+        config.quota.checkinReward <= 0 -> "余额 ${tokens(config.quota.balance)}"
         config.quota.checkedInToday -> "余额 ${tokens(config.quota.balance)}"
         else -> "余额 ${tokens(config.quota.balance)} · 今日可签到"
     }

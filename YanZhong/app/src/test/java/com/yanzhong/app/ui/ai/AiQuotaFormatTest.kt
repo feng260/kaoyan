@@ -43,15 +43,24 @@ class AiQuotaFormatTest {
 
     @Test
     fun `我的页入口副标题按模式与签到状态给文案`() {
-        assertEquals("额度、签到与自带 API Key", AiQuotaFormat.entrySubtitle(null))
+        assertEquals("额度与自带 API Key", AiQuotaFormat.entrySubtitle(null))
         assertEquals("使用自己的 Key", AiQuotaFormat.entrySubtitle(AiConfigResp(mode = "byok")))
         assertEquals(
             "余额 3,000,000 · 今日可签到",
-            AiQuotaFormat.entrySubtitle(AiConfigResp(quota = AiQuotaDto(balance = 3_000_000)))
+            AiQuotaFormat.entrySubtitle(
+                AiConfigResp(quota = AiQuotaDto(balance = 3_000_000, checkinReward = 500_000))
+            )
         )
         assertEquals(
             "余额 3,000,000",
-            AiQuotaFormat.entrySubtitle(AiConfigResp(quota = AiQuotaDto(balance = 3_000_000, checkedInToday = true)))
+            AiQuotaFormat.entrySubtitle(
+                AiConfigResp(quota = AiQuotaDto(balance = 3_000_000, checkinReward = 500_000, checkedInToday = true))
+            )
+        )
+        // 签到关闭(checkinReward = 0):不再出现「今日可签到」
+        assertEquals(
+            "余额 3,000,000",
+            AiQuotaFormat.entrySubtitle(AiConfigResp(quota = AiQuotaDto(balance = 3_000_000, checkinReward = 0)))
         )
     }
 }

@@ -91,6 +91,10 @@ export function createAiService(db: AiDb, deps: AiDeps = {}) {
   }
 
   async function checkin(userGuid: string, utcOffsetMinutes: number, now = new Date()): Promise<CheckinResult> {
+    // 签到送额度关闭(奖励为 0):直接拒发,不写签到记录/流水、不动余额
+    if (reward() <= 0) {
+      throw new ApiError(403, 'AI_CHECKIN_DISABLED', '签到领额度已关闭，请在 AI 设置中填写自己的 API Key 继续使用')
+    }
     const dayKey = epochDayForOffset(now, utcOffsetMinutes)
     return db.$transaction(async tx => {
       // 行锁串行化同一用户的签到:后到的事务阻塞到先到者提交,再读签到历史时
