@@ -87,8 +87,12 @@ object Routes {
     const val EDIT_PROFILE = "edit_profile"
     /** AI 设置子页:额度卡片、自带 API Key */
     const val AI_SETTINGS = "ai_settings"
-    /** 获取 API Key 指引子页:三步图文 + 厂商官网入口 */
-    const val API_KEY_GUIDE = "api_key_guide"
+    /** 获取 API Key 指引子页:选平台 + 通用步骤 + 分厂商步骤 + 常见问题;focus 可直达某家厂商 / FAQ */
+    const val API_KEY_GUIDE = "api_key_guide?focus={focus}"
+
+    /** focus 只传 choose / faq / 厂商 id(deepseek 等),拼接后由 AppNav 解析 */
+    fun apiKeyGuide(focus: String = ""): String =
+        if (focus.isBlank()) "api_key_guide" else "api_key_guide?focus=${Uri.encode(focus)}"
     /**
      * 制定/调整备考档案页。
      *
@@ -232,8 +236,20 @@ fun YanZhongAppRoot(startDestination: String = Routes.HOME) {
                             composable(Routes.AI_SETTINGS) {
                                 com.yanzhong.app.ui.ai.AiSettingsScreen(padding, navController)
                             }
-                            composable(Routes.API_KEY_GUIDE) {
-                                com.yanzhong.app.ui.ai.ApiKeyGuideScreen(padding, navController)
+                            composable(
+                                Routes.API_KEY_GUIDE,
+                                arguments = listOf(
+                                    androidx.navigation.navArgument("focus") {
+                                        type = androidx.navigation.NavType.StringType
+                                        defaultValue = ""
+                                    }
+                                )
+                            ) { entry ->
+                                com.yanzhong.app.ui.ai.ApiKeyGuideScreen(
+                                    padding,
+                                    navController,
+                                    focus = entry.arguments?.getString("focus").orEmpty()
+                                )
                             }
                             composable(
                                 Routes.PLAN_SETUP,

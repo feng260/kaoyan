@@ -78,7 +78,12 @@ import kotlin.math.roundToInt
 fun AiSettingsScreen(padding: PaddingValues, navController: NavHostController) {
     val vm: AiSettingsViewModel = viewModel()
     val state by vm.ui.collectAsStateWithLifecycle()
+    val scrollState = rememberScrollState()
     LaunchedEffect(Unit) { vm.refresh() }
+    // 保存按钮在页面下半部分,失败横幅却固定在顶部:报错时回到顶部,否则用户只看到页面没反应
+    LaunchedEffect(state.error) {
+        if (state.error.isNotBlank()) scrollState.animateScrollTo(0)
+    }
 
     Box(
         Modifier.fillMaxSize().background(appScreenBrush()),
@@ -88,7 +93,7 @@ fun AiSettingsScreen(padding: PaddingValues, navController: NavHostController) {
             Modifier
                 .widthIn(max = CONTENT_MAX_WIDTH)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .statusBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = padding.calculateBottomPadding() + 24.dp)
@@ -98,7 +103,13 @@ fun AiSettingsScreen(padding: PaddingValues, navController: NavHostController) {
                 meta = "模型来源、额度与自带 API Key",
                 onBack = { navController.popBackStack() }
             )
-            NoticeBanner(state, vm)
+            NoticeBanner(
+                state = state,
+                vm = vm,
+                onOpenGuide = {
+                    navController.navigate(Routes.apiKeyGuide(ApiKeyGuide.FOCUS_FAQ)) { launchSingleTop = true }
+                }
+            )
             Spacer(Modifier.height(20.dp))
             SectionHeader("模型来源")
             Spacer(Modifier.height(8.dp))
@@ -108,23 +119,37 @@ fun AiSettingsScreen(padding: PaddingValues, navController: NavHostController) {
             Spacer(Modifier.height(8.dp))
             QuotaCard(state, vm)
             Spacer(Modifier.height(20.dp))
-            SectionHeader("自带 API Key", meta = if (state.mode == "byok") "使用中" else null)
+            SectionHeader(
+                title = "自带 API Key",
+                meta = if (state.mode == "byok") "使用中" else null,
+                action = {
+                    if (state.byokAvailable) {
+                        TextAction(
+                            text = "获取教程",
+                            onClick = {
+                                navController.navigate(Routes.apiKeyGuide(ApiKeyGuide.FOCUS_CHOOSE)) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            icon = AppIcons.Info
+                        )
+                    }
+                }
+            )
             Spacer(Modifier.height(8.dp))
-            ByokCard(state, vm)
-            if (state.byokAvailable) {
-                Spacer(Modifier.height(6.dp))
-                TextAction(
-                    text = "如何获取 API Key",
-                    onClick = { navController.navigate(Routes.API_KEY_GUIDE) { launchSingleTop = true } },
-                    icon = AppIcons.Info
-                )
-            }
+            ByokCard(
+                state = state,
+                vm = vm,
+                onOpenGuide = { focus ->
+                    navController.navigate(Routes.apiKeyGuide(focus)) { launchSingleTop = true }
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun NoticeBanner(state: AiSettingsUiState, vm: AiSettingsViewModel) {
+private fun NoticeBanner(state: AiSettingsUiState, vm: AiSettingsViewModel, onOpenGuide: () -> Unit) {
     val isError = state.error.isNotBlank()
     val text = state.error.ifBlank { state.message }
     if (text.isBlank()) return
@@ -136,23 +161,34 @@ private fun NoticeBanner(state: AiSettingsUiState, vm: AiSettingsViewModel) {
         contentColor = if (isError) colors.onErrorContainer else successContentColor,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            Modifier.padding(start = 14.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                if (isError) AppIcons.Info else AppIcons.CheckCircle,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f).padding(vertical = 12.dp)
-            )
-            IconButton(onClick = vm::dismissMessage, modifier = Modifier.size(40.dp)) {
-                Icon(AppIcons.Close, contentDescription = "关闭提示", modifier = Modifier.size(16.dp))
+        Column {
+            Row(
+                Modifier.padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (isError) AppIcons.Info else AppIcons.CheckCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f).padding(vertical = 12.dp)
+                )
+                IconButton(onClick = vm::dismissMessage, modifier = Modifier.size(40.dp)) {
+                    Icon(AppIcons.Close, contentDescription = "关闭提示", modifier = Modifier.size(16.dp))
+                }
+            }
+            if (isError) {
+                TextAction(
+                    text = "保存失败？看常见原因",
+                    onClick = onOpenGuide,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(end = 8.dp, bottom = 2.dp)
+                )
             }
         }
     }
@@ -292,7 +328,7 @@ private fun CheckedInStrip(reward: Long) {
 }
 
 @Composable
-private fun ByokCard(state: AiSettingsUiState, vm: AiSettingsViewModel) {
+private fun ByokCard(state: AiSettingsUiState, vm: AiSettingsViewModel, onOpenGuide: (String) -> Unit) {
     var showProviderSheet by remember { mutableStateOf(false) }
     Column {
         AppCard {
@@ -335,7 +371,13 @@ private fun ByokCard(state: AiSettingsUiState, vm: AiSettingsViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            TextAction(
+                text = if (provider == null) "不知道选哪家？看教程与费用说明"
+                else "查看「${provider.name}」的获取步骤",
+                onClick = { onOpenGuide(provider?.id ?: ApiKeyGuide.FOCUS_CHOOSE) },
+                icon = AppIcons.Info
+            )
+            Spacer(Modifier.height(4.dp))
             AppTextField(
                 value = state.baseUrl,
                 onValueChange = vm::updateBaseUrl,
@@ -349,7 +391,7 @@ private fun ByokCard(state: AiSettingsUiState, vm: AiSettingsViewModel) {
                 value = state.model,
                 onValueChange = vm::updateModel,
                 label = "模型名",
-                placeholder = "如 deepseek-chat"
+                placeholder = "如 deepseek-flash"
             )
             Spacer(Modifier.height(12.dp))
             AppTextField(
@@ -400,6 +442,14 @@ private fun ByokCard(state: AiSettingsUiState, vm: AiSettingsViewModel) {
                 subtitle = "选好后自动填好接口地址和默认模型",
                 onDismiss = { showProviderSheet = false }
             ) {
+                TextAction(
+                    text = "不知道选哪家？看各平台费用与门槛",
+                    onClick = {
+                        showProviderSheet = false
+                        onOpenGuide(ApiKeyGuide.FOCUS_CHOOSE)
+                    },
+                    icon = AppIcons.Info
+                )
                 SingleSelectList(
                     items = state.providers.map { p ->
                         SingleSelectItem(id = p.id, label = p.name, caption = providerCaption(p))

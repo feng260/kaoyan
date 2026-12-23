@@ -65,6 +65,7 @@ import com.yanzhong.app.data.remote.InterviewMessageDto
 import com.yanzhong.app.data.remote.PlanBriefDto
 import com.yanzhong.app.data.remote.PlanDto
 import com.yanzhong.app.data.remote.PlanItemDto
+import com.yanzhong.app.ui.ai.ApiKeyGuide
 import com.yanzhong.app.ui.ai.QuotaExhaustedDialog
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.onboarding.CHECKPOINT_TARGET_TYPE
@@ -452,7 +453,13 @@ fun PlanInterviewScreen(
                     vm.dismissQuotaDialog()
                     navController.navigate(Routes.AI_SETTINGS) { launchSingleTop = true }
                 },
-                onDismiss = vm::dismissQuotaDialog
+                onDismiss = vm::dismissQuotaDialog,
+                onOpenGuide = {
+                    vm.dismissQuotaDialog()
+                    navController.navigate(Routes.apiKeyGuide(ApiKeyGuide.FOCUS_CHOOSE)) {
+                        launchSingleTop = true
+                    }
+                }
             )
         }
     }

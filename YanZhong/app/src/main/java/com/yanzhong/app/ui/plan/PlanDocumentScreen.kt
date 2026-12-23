@@ -57,6 +57,7 @@ import com.yanzhong.app.data.remote.DocCardDto
 import com.yanzhong.app.data.remote.DocChapterDto
 import com.yanzhong.app.data.remote.DocTableDto
 import com.yanzhong.app.data.remote.PlanDocumentDto
+import com.yanzhong.app.ui.ai.ApiKeyGuide
 import com.yanzhong.app.ui.ai.QuotaExhaustedDialog
 import com.yanzhong.app.ui.nav.Routes
 import com.yanzhong.app.ui.theme.AppCard
@@ -163,7 +164,13 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
                 quotaExhausted = false
                 navController.navigate(Routes.AI_SETTINGS) { launchSingleTop = true }
             },
-            onDismiss = { quotaExhausted = false }
+            onDismiss = { quotaExhausted = false },
+            onOpenGuide = {
+                quotaExhausted = false
+                navController.navigate(Routes.apiKeyGuide(ApiKeyGuide.FOCUS_CHOOSE)) {
+                    launchSingleTop = true
+                }
+            }
         )
     }
 
