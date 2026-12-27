@@ -737,6 +737,16 @@ data class DeleteAccountResp(val deleted: Int = 0, val serverTime: Long = 0)
 @Serializable
 data class ConsentReq(val version: String)
 
+/** 应用内反馈与崩溃补报共用一个接口:category=crash 由 CrashReporter 自动发,feedback 是用户手写 */
+@Serializable
+data class FeedbackReq(
+    val category: String,
+    val message: String,
+    val appVersion: String? = null,
+    val osVersion: String? = null,
+    val errorCode: String? = null,
+)
+
 // ---------- 计划长文档与 AI 面谈 ----------
 //
 // 与服务端 modules/planning/document.ts 的结构一一对应。
@@ -1078,6 +1088,37 @@ data class HealthResp(
 // ---------- API 接口 ----------
 
 interface YanzhongApi {
+    // ---------- 模板计划（无 AI）：只走普通接口与独立前缀，不消耗 AI 额度 ----------
+    @GET("api/v1/plan-templates/context")
+    suspend fun templateContext(@Query("targetType") targetType: String? = null): TemplateContextResponseDto
+
+    @POST("api/v1/plan-templates/precheck")
+    suspend fun templatePrecheck(@Body body: TemplateInputBody): TemplatePrecheckResponseDto
+
+    @POST("api/v1/plan-templates/generate")
+    suspend fun templateGenerate(@Body body: TemplateGenerateBody): TemplateGenerateResponseDto
+
+    @POST("api/v1/plan-templates/confirm")
+    suspend fun templateConfirm(@Body body: TemplateConfirmBody): TemplateConfirmResponseDto
+
+    @GET("api/v1/plan-templates/adjustments/latest")
+    suspend fun templateLatestAdjustment(): TemplateLatestAdjustmentDto
+
+    @POST("api/v1/plan-templates/adjustments")
+    suspend fun templateAdjust(@Body body: TemplateAdjustBody): TemplateAdjustResponseDto
+
+    @POST("api/v1/plan-templates/adjustments/{id}/select")
+    suspend fun templateSelectAdjustmentOption(
+        @Path("id") id: Long,
+        @Body body: TemplateOptionSelectBody,
+    ): TemplateAdjustmentWrapperDto
+
+    @POST("api/v1/plan-templates/adjustments/{id}/confirm")
+    suspend fun templateConfirmAdjustment(@Path("id") id: Long): TemplateConfirmResponseDto
+
+    @POST("api/v1/plan-templates/adjustments/{id}/undo")
+    suspend fun templateUndoAdjustment(@Path("id") id: Long): TemplateConfirmResponseDto
+
     /** 健康探针:无需登录即可调,告知服务端时间与可用能力(如邮件重置开关) */
     @GET("healthz")
     suspend fun health(): HealthResp
@@ -1342,6 +1383,10 @@ interface YanzhongApi {
     /** 已登录用户接受新政策后补报服务端 */
     @POST("api/v1/account/consent")
     suspend fun acceptConsent(@Body body: ConsentReq)
+
+    /** 意见反馈 / 崩溃补报:服务端只落本地文件,不接第三方 SDK */
+    @POST("api/v1/feedback")
+    suspend fun submitFeedback(@Body body: FeedbackReq)
 }
 
 // ---------- 网络装配 ----------
@@ -1478,3 +1523,183 @@ object ApiClient {
         return retrofit.create(YanzhongApi::class.java)
     }
 }
+
+// ---------- 模板计划（无 AI）专用 DTO ----------
+
+@Serializable
+data class TemplateWindowDto(val start: String, val end: String)
+
+@Serializable
+data class TemplateAvailDayDto(
+    val weekday: Int,
+    val windows: List<TemplateWindowDto> = emptyList(),
+)
+
+@Serializable
+data class TemplateCommitmentDto(
+    val weekday: Int,
+    val start: String,
+    val end: String,
+    val label: String = "",
+)
+
+@Serializable
+data class TemplateExtrasDto(
+    val crossMajor: Boolean? = null,
+    val cBasic: String? = null,
+    val objectivePassed: Boolean? = null,
+    val province: String? = null,
+    val mathCategory: String? = null,
+    val note: String? = null,
+)
+
+@Serializable
+data class TemplateInputDto(
+    val targetType: String = "考研",
+    val examDate: String = "",
+    val checkpointExamDate: String = "",
+    val checkpointExamLabel: String = "",
+    val subjects: List<String> = emptyList(),
+    val availability: List<TemplateAvailDayDto> = emptyList(),
+    val studyWindows: List<String> = emptyList(),
+    val fixedCommitments: List<TemplateCommitmentDto> = emptyList(),
+    val foundation: String = "一般",
+    val weakSubjects: List<String> = emptyList(),
+    val subjectProgress: Map<String, String> = emptyMap(),
+    val dailyMinutes: Int? = null,
+    val extras: TemplateExtrasDto = TemplateExtrasDto(),
+)
+
+@Serializable
+data class CompletenessItemDto(
+    val key: String,
+    val label: String,
+    val reason: String = "",
+    val placeholder: String = "",
+    val kind: String = "",
+)
+
+@Serializable
+data class CompletenessReportDto(
+    val score: Int = 0,
+    val level: String = "basic",
+    val canGenerate: Boolean = false,
+    val blockers: List<CompletenessItemDto> = emptyList(),
+    val suggestions: List<CompletenessItemDto> = emptyList(),
+    val headline: String = "",
+    val styleId: String = "general",
+    val styleName: String = "",
+    val styleTagline: String = "",
+    val styleSummary: String = "",
+    val methodBasis: List<String> = emptyList(),
+    val recommendedSubjects: List<String> = emptyList(),
+    val needsSubjectsHint: String = "",
+)
+
+@Serializable
+data class TemplateStyleDto(
+    val id: String = "",
+    val name: String = "",
+    val shortName: String = "",
+    val tagline: String = "",
+    val summary: String = "",
+    val methodBasis: List<String> = emptyList(),
+    val defaultSubjects: List<String> = emptyList(),
+    val stageNames: List<String> = emptyList(),
+)
+
+@Serializable
+data class TemplateContextResponseDto(
+    val input: TemplateInputDto = TemplateInputDto(),
+    val completeness: CompletenessReportDto = CompletenessReportDto(),
+    val activePlan: PlanDto? = null,
+    val draftPlan: PlanDto? = null,
+    val templatePlanSource: String? = null,
+    val styles: List<TemplateStyleDto> = emptyList(),
+    val serverTime: Long = 0,
+)
+
+@Serializable
+data class TemplatePrecheckResponseDto(
+    val input: TemplateInputDto = TemplateInputDto(),
+    val completeness: CompletenessReportDto = CompletenessReportDto(),
+    val style: TemplateStyleDto? = null,
+    val serverTime: Long = 0,
+)
+
+@Serializable
+data class TemplateInputBody(val input: TemplateInputDto? = null, val targetType: String? = null)
+
+@Serializable
+data class TemplateGenerateBody(val input: TemplateInputDto? = null)
+
+@Serializable
+data class TemplateConfirmBody(val planId: Long)
+
+@Serializable
+data class TemplateStatsSubjectDto(val subject: String, val minutes: Int = 0, val share: Double = 0.0)
+
+@Serializable
+data class TemplatePlanStatsDto(
+    val totalDays: Int = 0,
+    val itemCount: Int = 0,
+    val totalMinutes: Int = 0,
+    val dailyAvgMinutes: Int = 0,
+    val subjectShare: List<TemplateStatsSubjectDto> = emptyList(),
+)
+
+@Serializable
+data class TemplateStyleBriefDto(
+    val id: String = "",
+    val name: String = "",
+    val shortName: String = "",
+    val tagline: String = "",
+)
+
+@Serializable
+data class TemplateGenerateResponseDto(
+    val plan: PlanDto,
+    val completeness: CompletenessReportDto = CompletenessReportDto(),
+    val style: TemplateStyleBriefDto = TemplateStyleBriefDto(),
+    val stats: TemplatePlanStatsDto = TemplatePlanStatsDto(),
+    val serverTime: Long = 0,
+)
+
+@Serializable
+data class TemplateConfirmResponseDto(
+    val plan: PlanDto? = null,
+    val serverTime: Long = 0,
+)
+
+@Serializable
+data class TemplateAdjustBody(
+    val reason: String? = null,
+    val days: Int? = null,
+    val mode: String? = null,
+    val from: String? = null,
+    val to: String? = null,
+)
+
+@Serializable
+data class TemplateAdjustResponseDto(
+    val adjustment: AdjustmentDto,
+    val reply: String? = null,
+    val plan: PlanDto? = null,
+    val route: String? = null,
+    val serverTime: Long = 0,
+)
+
+@Serializable
+data class TemplateLatestAdjustmentDto(
+    val adjustment: AdjustmentDto? = null,
+    val serverTime: Long = 0,
+)
+
+@Serializable
+data class TemplateOptionSelectBody(val optionId: String)
+
+@Serializable
+data class TemplateAdjustmentWrapperDto(
+    val adjustment: AdjustmentDto? = null,
+    val serverTime: Long = 0,
+)

@@ -1,5 +1,6 @@
 package com.yanzhong.app.ui.mine
 
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -59,6 +60,8 @@ import com.yanzhong.app.YanZhongApp
 import com.yanzhong.app.data.db.SubjectEntity
 import com.yanzhong.app.data.prefs.PomodoroPlan
 import com.yanzhong.app.data.prefs.ThemeMode
+import com.yanzhong.app.data.remote.ApiClient
+import com.yanzhong.app.data.remote.FeedbackReq
 import com.yanzhong.app.data.remote.UpdateCenter
 import com.yanzhong.app.data.remote.UpdateCheckResult
 import com.yanzhong.app.data.stats.LearningProfile
@@ -120,6 +123,11 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
     )
     val updateScope = rememberCoroutineScope()
     var checkingUpdate by remember { mutableStateOf(false) }
+
+    // 意见反馈:打开时把最近一次崩溃的现场摘要预填进去,用户只需补一句发生了什么
+    var showFeedback by remember { mutableStateOf(false) }
+    var feedbackText by remember { mutableStateOf("") }
+    var feedbackSending by remember { mutableStateOf(false) }
 
     var showSubjectEditor by remember { mutableStateOf(false) }
     var showSubjectBatch by remember { mutableStateOf(false) }
@@ -474,11 +482,77 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                             }
                         )
                         RowDivider()
+                        ListRow(
+                            title = "意见反馈",
+                            subtitle = "用着别扭、计划排得不合适，都可以直接说",
+                            icon = AppIcons.Info,
+                            onClick = {
+                                feedbackText = com.yanzhong.app.util.CrashReporter.lastCrashSummary(context) ?: ""
+                                showFeedback = true
+                            }
+                        )
+                        RowDivider()
                         PolicyLinksRow(prefix = "隐私与协议：")
                     }
                 }
             }
         }
+    }
+
+    if (showFeedback) {
+        AlertDialog(
+            onDismissRequest = { if (!feedbackSending) showFeedback = false },
+            title = { Text("意见反馈") },
+            text = {
+                Column {
+                    Text(
+                        "哪一步卡住了、你希望它变成什么样，直接说。会一并附上版本与机型，不含学习数据。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = feedbackText,
+                        onValueChange = { feedbackText = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                        placeholder = { Text("例如：生成计划一直转圈，等了两分钟没反应") },
+                        minLines = 4,
+                        maxLines = 8,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = feedbackText.isNotBlank() && !feedbackSending,
+                    onClick = {
+                        feedbackSending = true
+                        updateScope.launch {
+                            val ok = runCatching {
+                                ApiClient.api().submitFeedback(
+                                    FeedbackReq(
+                                        category = "feedback",
+                                        message = feedbackText.trim(),
+                                        appVersion = BuildConfig.VERSION_NAME,
+                                        osVersion = "Android ${Build.VERSION.RELEASE}",
+                                        errorCode = com.yanzhong.app.util.CrashReporter.lastCrashCode(context),
+                                    ),
+                                )
+                            }.isSuccess
+                            feedbackSending = false
+                            showFeedback = false
+                            Toast.makeText(
+                                context,
+                                if (ok) "已收到，谢谢" else "发送失败，请稍后再试",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                ) { Text(if (feedbackSending) "发送中…" else "发送") }
+            },
+            dismissButton = {
+                TextButton(enabled = !feedbackSending, onClick = { showFeedback = false }) { Text("取消") }
+            },
+        )
     }
 
     if (showGuideReset) {

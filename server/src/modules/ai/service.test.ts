@@ -334,7 +334,7 @@ test('saveKey:试调失败不落库,抛 BYOK_VERIFY_FAILED', async () => {
   seedUser(state)
   const service = createAiService(db, {
     lookup: async () => [{ address: '93.184.216.34' }],
-    verifyKey: async () => ({ ok: false, message: '密钥无效或已过期,请检查后重试' }),
+    verifyKey: async () => ({ ok: false as const, code: 'KEY_INVALID' as const, message: '密钥无效或已过期,请检查后重试' }),
   })
   await assert.rejects(
     () => service.saveKey('u1', { baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'sk-abcdefghijklmnop1234' }),

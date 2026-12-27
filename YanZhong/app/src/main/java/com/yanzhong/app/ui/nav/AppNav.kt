@@ -108,6 +108,16 @@ object Routes {
      * 时机不受控,写不进去就会退化成「有生效计划就猜成行程小助手」。
      */
     const val PLAN_INTERVIEW = "plan_interview?mode={mode}&prefill={prefill}"
+    /** 计划制定方式选择：AI 定制 vs 内置风格模板（无 AI） */
+    const val PLAN_METHOD = "plan_method?targetType={targetType}"
+    /** 模板生成与调整页（与 AI 面谈页完全隔离） */
+    const val PLAN_TEMPLATE = "plan_template?targetType={targetType}&mode={mode}"
+
+    fun planMethod(targetType: String = ""): String =
+        if (targetType.isBlank()) "plan_method" else "plan_method?targetType=${Uri.encode(targetType)}"
+
+    fun planTemplate(targetType: String = "", mode: String = ""): String =
+        "plan_template?targetType=${Uri.encode(targetType)}&mode=${Uri.encode(mode)}"
     /** 全程规划长文档页:AI 排出的 8 章文档,按参考计划的样子分段渲染 */
     const val PLAN_DOCUMENT = "plan_document"
     /** 历史计划页:按版本回看已归档的旧计划(只读) */
@@ -159,6 +169,7 @@ fun YanZhongAppRoot(startDestination: String = Routes.HOME) {
         currentRoute == Routes.API_KEY_GUIDE ||
         currentRoute == Routes.PLAN_SETUP || currentRoute == Routes.PLAN_HISTORY ||
         currentRoute == Routes.PLAN_INTERVIEW || currentRoute == Routes.PLAN_DOCUMENT ||
+        currentRoute == Routes.PLAN_METHOD || currentRoute == Routes.PLAN_TEMPLATE ||
         currentRoute?.startsWith("apppicker") == true
     val showNav = !deepPage && !(currentRoute == Routes.FOCUS && timerRunning)
 
@@ -284,6 +295,41 @@ fun YanZhongAppRoot(startDestination: String = Routes.HOME) {
                                     navController,
                                     mode = entry.arguments?.getString("mode").orEmpty(),
                                     prefill = entry.arguments?.getString("prefill").orEmpty()
+                                )
+                            }
+                            composable(
+                                Routes.PLAN_METHOD,
+                                arguments = listOf(
+                                    androidx.navigation.navArgument("targetType") {
+                                        type = androidx.navigation.NavType.StringType
+                                        defaultValue = ""
+                                    }
+                                )
+                            ) { entry ->
+                                com.yanzhong.app.ui.plan.GenerateMethodScreen(
+                                    padding,
+                                    navController,
+                                    targetType = entry.arguments?.getString("targetType").orEmpty(),
+                                )
+                            }
+                            composable(
+                                Routes.PLAN_TEMPLATE,
+                                arguments = listOf(
+                                    androidx.navigation.navArgument("targetType") {
+                                        type = androidx.navigation.NavType.StringType
+                                        defaultValue = ""
+                                    },
+                                    androidx.navigation.navArgument("mode") {
+                                        type = androidx.navigation.NavType.StringType
+                                        defaultValue = ""
+                                    }
+                                )
+                            ) { entry ->
+                                com.yanzhong.app.ui.plan.TemplatePlanScreen(
+                                    padding,
+                                    navController,
+                                    initialTargetType = entry.arguments?.getString("targetType").orEmpty(),
+                                    initialMode = entry.arguments?.getString("mode").orEmpty(),
                                 )
                             }
                             composable(Routes.PLAN_DOCUMENT) {

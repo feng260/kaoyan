@@ -50,6 +50,7 @@ data class HomeUiState(
     val phase: StageInfo? = null,
     /** 是否已有生效的服务端计划:false 时首页不展示阶段进度/今日节奏/进度卡,改给引导空态 */
     val hasActivePlan: Boolean = false,
+    val activePlanSource: String? = null,
     val weekMinutes: Int = 0,
     val weekGoalMin: Int = 37 * 60,
     /** 本周计划任务预计番茄合计:>0 时周目标 = 它 × focusMinutes,否则回退 weekGoalMin(设置值) */
@@ -258,6 +259,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             timerRunning = timerRunning,
             phase = activePlan?.stageInfo(slice.now),
             hasActivePlan = hasActivePlan,
+            activePlanSource = activePlan?.source,
             weekMinutes = stats.weekMinutes,
             weekGoalMin = settings.weeklyGoalMin,
             weekPlanPomodoros = stats.planWeekPomodoros,

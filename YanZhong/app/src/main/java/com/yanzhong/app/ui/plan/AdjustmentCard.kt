@@ -149,6 +149,9 @@ internal fun AdjustmentCard(
     onPreview: (() -> Unit)? = null,
     /** 计划里含复习节奏任务时由调用方置 true:即使这批变动没碰到也要提示固定口径 */
     showCadenceHint: Boolean = false,
+    /** 非 AI 模板调整传 false，不挂「由 AI 生成」标识；原 AI 调用点不传即保持默认 true */
+    generatedByAi: Boolean = true,
+    dismissLabel: String = "重说一次",
     modifier: Modifier = Modifier,
 ) {
     AppCard(modifier = modifier) {
@@ -166,6 +169,7 @@ internal fun AdjustmentCard(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (generatedByAi) AiGeneratedNote()
         if (!options.isNullOrEmpty()) {
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,7 +219,7 @@ internal fun AdjustmentCard(
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 SecondaryButton(
-                    text = "重说一次",
+                    text = dismissLabel,
                     onClick = onDismiss,
                     enabled = !confirming && !selecting,
                     modifier = Modifier.weight(1f)

@@ -1,0 +1,7 @@
+# 日拱官网（静态站）
+
+User-agent: *
+Allow: /
+
+# 域名与备案确定后，可追加绝对地址的站点地图：
+# Sitemap: https://你的域名/sitemap.xml

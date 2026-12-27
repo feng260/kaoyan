@@ -896,7 +896,7 @@ private fun ColumnScope.DraftContent(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun DraftWebView(html: String, modifier: Modifier = Modifier) {
+internal fun DraftWebView(html: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val webView = remember(context) {
         WebView(context).apply {

@@ -268,6 +268,15 @@ private fun DocumentBody(document: PlanDocumentDto, bottomPadding: Dp) {
                 ) { index ->
                     DocumentChapter(document.chapters[index])
                 }
+                item(key = "ai-note") {
+                    Text(
+                        "以上内容由 AI 生成，仅供参考",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

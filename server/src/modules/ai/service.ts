@@ -181,7 +181,7 @@ export function createAiService(db: AiDb, deps: AiDeps = {}) {
     const baseUrl = await assertSafeBaseUrl(input.baseUrl, deps.lookup)
     const verified = await verify({ baseUrl, model: input.model, apiKey: input.apiKey })
     if (!verified.ok) {
-      throw new ApiError(400, 'BYOK_VERIFY_FAILED', verified.message)
+      throw new ApiError(400, 'BYOK_VERIFY_FAILED', verified.message, { code: verified.code })
     }
     const row = await db.userLlmKey.upsert({
       where: { userGuid },

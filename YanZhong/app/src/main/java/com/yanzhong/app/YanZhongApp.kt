@@ -67,6 +67,8 @@ class YanZhongApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 崩溃留痕要最早装:后面的初始化若抛异常,也能落一份现场
+        com.yanzhong.app.util.CrashReporter.install(this)
         com.yanzhong.app.data.remote.TokenStore.init(this)
         FocusService.ensureChannels(this)
         appScope.launch {
@@ -85,6 +87,8 @@ class YanZhongApp : Application() {
                     // 补报单独起一个协程:慢请求不能拖住核心同步,
                     // 也不能让一次 409(协议换版)把这两个 client 的启动一起带崩。
                     appScope.launch { syncPendingConsent() }
+                    // 上次崩溃的现场也在这时补报:未登录前发不出去,登录后一次性发完
+                    appScope.launch { com.yanzhong.app.util.CrashReporter.flushPending(this@YanZhongApp) }
                 } else {
                     statusSync.stop()
                     dataSyncer.stop()

@@ -267,7 +267,7 @@ fun HomeScreen(
                             item(key = "plan-empty") {
                                 PlanGuideCard(
                                     onOpenPlan = {
-                                        navController.navigate(Routes.planInterview()) { launchSingleTop = true }
+                                        navController.navigate(Routes.planMethod()) { launchSingleTop = true }
                                     }
                                 )
                             }
@@ -282,12 +282,16 @@ fun HomeScreen(
                                     PlanCheckupCard(
                                         checkup = checkup,
                                         onAdjust = {
-                                            navController.navigate(
-                                                Routes.planInterview(
-                                                    mode = "adjust",
-                                                    prefill = CheckupFormat.adjustPrefill(checkup)
-                                                )
-                                            ) { launchSingleTop = true }
+                                            if (state.activePlanSource == "rule") {
+                                                navController.navigate(Routes.planTemplate(mode = "adjust")) { launchSingleTop = true }
+                                            } else {
+                                                navController.navigate(
+                                                    Routes.planInterview(
+                                                        mode = "adjust",
+                                                        prefill = CheckupFormat.adjustPrefill(checkup)
+                                                    )
+                                                ) { launchSingleTop = true }
+                                            }
                                         },
                                         onDismiss = { checkupVm.dismissForToday() }
                                     )
@@ -444,7 +448,7 @@ fun HomeScreen(
                 item(key = "plan-empty") {
                     PlanGuideCard(
                         onOpenPlan = {
-                            navController.navigate(Routes.planInterview()) { launchSingleTop = true }
+                            navController.navigate(Routes.planMethod()) { launchSingleTop = true }
                         }
                     )
                 }
@@ -465,12 +469,16 @@ fun HomeScreen(
                         PlanCheckupCard(
                             checkup = checkup,
                             onAdjust = {
-                                navController.navigate(
-                                    Routes.planInterview(
-                                        mode = "adjust",
-                                        prefill = CheckupFormat.adjustPrefill(checkup)
-                                    )
-                                ) { launchSingleTop = true }
+                                if (state.activePlanSource == "rule") {
+                                    navController.navigate(Routes.planTemplate(mode = "adjust")) { launchSingleTop = true }
+                                } else {
+                                    navController.navigate(
+                                        Routes.planInterview(
+                                            mode = "adjust",
+                                            prefill = CheckupFormat.adjustPrefill(checkup)
+                                        )
+                                    ) { launchSingleTop = true }
+                                }
                             },
                             onDismiss = { checkupVm.dismissForToday() }
                         )
@@ -688,7 +696,7 @@ private fun PlanGuideCard(onOpenPlan: () -> Unit) {
     GuideAnchor(GuideAnchors.HOME_PLAN_GUIDE) {
         HeroCard(
             title = "还没有学习计划",
-            desc = "和 AI 聊 5 分钟，按目标院校与每天可用时间排一份全程计划。",
+            desc = "AI 对话定制，或按备考风格模板直接排计划（不用 AI 也能用）。",
             icon = AppIcons.Sparkles,
             colors = actionCardGradient(),
             onClick = onOpenPlan,

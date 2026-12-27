@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>日拱 · 把「想考上」落到今天学什么、学多久、学得怎么样</title>
+  <meta name="description" content="日拱是一款帮备考者把目标落到每一天的安卓学习 App：AI 全程计划、番茄钟与学霸模式、学习统计与多设备同步。支持考研、考公、专升本、法考等考试，免费、无广告。">
+  <meta name="keywords" content="日拱,考研计划,备考App,学习计划,番茄钟,学霸模式,考研倒计时,考公,专升本,法考,Android">
+  <meta name="theme-color" content="#FBF5EC">
+  <meta name="color-scheme" content="light">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="日拱">
+  <meta property="og:title" content="日拱 · 日拱一卒，功不唐捐">
+  <meta property="og:description" content="把「想考上」落到今天学什么、学多久、学得怎么样。AI 排全程计划，专注计时与学霸模式管执行，统计与复盘看结果。">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:image" content="assets/img/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="日拱：日拱一卒，功不唐捐。安卓备考 App">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="日拱 · 日拱一卒，功不唐捐">
+  <meta name="twitter:description" content="把「想考上」落到今天学什么、学多久、学得怎么样。AI 排全程计划，专注计时与学霸模式管执行，统计与复盘看结果。">
+  <meta name="twitter:image" content="assets/img/og.jpg">
+  <meta name="twitter:image:alt" content="日拱：日拱一卒，功不唐捐。安卓备考 App">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+  <link rel="preload" href="assets/fonts/noto-serif-sc-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/noto-serif-sc-900.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/style.css">
+  <script>document.documentElement.classList.remove('no-js');document.documentElement.classList.add('js');</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "日拱",
+    "alternateName": "Rigong",
+    "operatingSystem": "Android 10+",
+    "applicationCategory": "EducationalApplication",
+    "inLanguage": "zh-CN",
+    "softwareVersion": "1.0.0-beta18",
+    "description": "日拱是一款帮备考者把目标落到每一天的安卓学习 App：AI 全程计划、番茄钟与学霸模式、学习统计与多设备同步。",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "inLanguage": "zh-CN",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "日拱支持哪些考试？",
+        "acceptedAnswer": { "@type": "Answer", "text": "考研、考公、专升本、法考，以及其他有明确考试日期的备考。阶段怎么划分、每周学什么，会按考试类型、你的考试日期和个人档案生成，而不是套用一张固定的考研模板。" }
+      },
+      {
+        "@type": "Question",
+        "name": "AI 排的计划靠谱吗？",
+        "acceptedAnswer": { "@type": "Answer", "text": "日期、每天可用时间和各科配额由服务端计算并反复校验，模型只负责阶段主线和每周任务内容。生成后系统会检查容量、科目覆盖、周重复和日期合法性，出问题只修复对应的那一周；还有独立评审做复核。你可以先看草稿，确认之后计划才生效。" }
+      },
+      {
+        "@type": "Question",
+        "name": "断网还能用吗？",
+        "acceptedAnswer": { "@type": "Answer", "text": "首次使用需要登录。登录之后，即使断网也可以照常计时、看本地任务和已有统计；云端计划与同步会在恢复联网后自动补齐。" }
+      },
+      {
+        "@type": "Question",
+        "name": "学霸模式需要什么权限？",
+        "acceptedAnswer": { "@type": "Answer", "text": "需要按引导授予「使用情况访问」权限，部分严格拦截还需要悬浮窗权限。未授权时拦截能力会减弱，但计时本身不受影响。严格模式的紧急密码只保存哈希，用于紧急退出。" }
+      },
+      {
+        "@type": "Question",
+        "name": "换手机后，数据还在吗？",
+        "acceptedAnswer": { "@type": "Answer", "text": "在的。同一账号登录后，计划和进度会自动同步，还能看到另一台设备是否正在专注。在「我的 → 设备管理」里可以查看登录过的设备，并单独退出某一台。" }
+      },
+      {
+        "@type": "Question",
+        "name": "以后会收费或加广告吗？",
+        "acceptedAnswer": { "@type": "Answer", "text": "现在完全免费，没有订阅和广告，也没有社区和资讯流。新用户赠送 100 万 token 的新手额度，约够生成 2 次全程计划；用完后在「我的 → AI 设置」里填写自己的大模型 API Key 继续使用，走你自己的额度。部分厂商注册即送免费额度，可以先试用，具体以厂商页面为准。任何涉及费用的调整，都会提前在 App 内明确告知。" }
+      },
+      {
+        "@type": "Question",
+        "name": "为什么没有网课和题库？",
+        "acceptedAnswer": { "@type": "Answer", "text": "学什么，交给课程和题库；日拱只负责「怎么学」和「学得怎么样」。不塞内容消费，是为了让打开 App 的每一分钟都用在执行计划上。" }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到正文</a>
+
+  <!-- ============ Header ============ -->
+  <header class="site-head" id="top">
+    <div class="wrap head-in">
+      <a class="logo" href="#top" aria-label="日拱首页">
+        <img src="assets/icon.svg" width="34" height="34" alt="">
+        <span class="logo-name">日拱</span>
+        <span class="logo-tag">RIGONG</span>
+      </a>
+
+      <nav class="nav" id="nav" aria-label="主导航">
+        <a href="#story">为什么做</a>
+        <a href="#plan">计划</a>
+        <a href="#focus">专注</a>
+        <a href="#review">复盘</a>
+        <a href="#engine">怎么排的</a>
+        <a href="#faq">问答</a>
+      </nav>
+
+      <div class="head-act">
+        <a class="btn btn-ink btn-sm js-download" href="https://api.sunpush.top/api/v1/app/download/29" target="_blank" rel="noopener">
+          下载 Android 版
+        </a>
+        <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="打开导航菜单">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+    <span class="head-progress" aria-hidden="true"></span>
+  </header>
+
+  <main id="main">
+    <!-- ============ Hero ============ -->
+    <section class="hero">
+      <div class="wrap hero-wrap">
+        <div class="hero-copy">
+          <p class="hero-kicker"><span class="dot" aria-hidden="true"></span>安卓备考 App<span class="sep">·</span>公开测试中</p>
+          <h1>
+            日拱一卒，<br>
+            <span class="ink-mark">功不唐捐<svg class="brush" viewBox="0 0 320 22" preserveAspectRatio="none" aria-hidden="true"><path d="M4 14 C 56 5, 108 6, 160 11 S 264 17, 316 8" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M26 19 C 96 13, 190 14, 290 15" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".55"/></svg></span>。
+          </h1>
+          <p class="hero-lead">
+            日拱是一个帮备考的人把「我要考上」落到<strong>每一天</strong>的安卓 App。填好考期和每天能空出的时间，它替你排到考前；剩下的，就是坐下来，把今天这一卒拱完。
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary js-download" href="https://api.sunpush.top/api/v1/app/download/29" target="_blank" rel="noopener">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>
+              免费下载 Android 版
+            </a>
+            <a class="link-more" href="#story">先看看我们为什么做它 <span aria-hidden="true">↓</span></a>
+          </div>
+          <p class="hero-meta">Android 10 及以上 · 免费 · 无广告 · 数据可导出</p>
+        </div>
+
+        <div class="hero-art" aria-label="日拱插画与 App 今日页">
+          <figure class="hero-illust">
+            <img src="assets/img/art-climb.webp" width="720" height="1067" alt="日拱开屏插画：女孩捧着杯子，抬头看向由书本叠成的台阶" fetchpriority="high">
+          </figure>
+
+          <figure class="phone phone-hero">
+            <img src="assets/img/app-home.webp" width="540" height="1200" alt="日拱 App 今日页：考研初试还剩 373 天 21 时，筑基期第 1 天共 187 天，今日概览显示今日 8 项任务" fetchpriority="high">
+          </figure>
+
+          <aside class="sticky-note" aria-label="今天的三个任务，可以点一下划掉">
+            <span class="tape" aria-hidden="true"></span>
+            <p class="sticky-title">今天只拱这三下<span class="sticky-count" aria-hidden="true">0/3</span></p>
+            <ul>
+              <li><button type="button" class="sticky-item" aria-pressed="false"><i class="tick" aria-hidden="true"></i><b>数学一</b><span class="stk-txt">行列式与矩阵</span><em>45′</em></button></li>
+              <li><button type="button" class="sticky-item" aria-pressed="false"><i class="tick" aria-hidden="true"></i><b>英语一</b><span class="stk-txt">核心词汇<span class="more"> Unit 6–10</span></span><em>50′</em></button></li>
+              <li><button type="button" class="sticky-item" aria-pressed="false"><i class="tick" aria-hidden="true"></i><b>专业课</b><span class="stk-txt">基础概念清单</span><em>55′</em></button></li>
+            </ul>
+            <p class="sticky-end"><span class="end-idle">写完就去吃饭。</span><span class="end-done">三下都拱完了，去吃饭。</span></p>
+          </aside>
+
+          <span class="hero-stamp" aria-hidden="true">筑基期 · 第 1 天</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Strip ============ -->
+    <div class="strip">
+      <div class="wrap strip-in">
+        <span class="strip-k">适用考试</span>
+        <span class="strip-items">考研<i>/</i>考公<i>/</i>专升本<i>/</i>法考<i>/</i>其他有确定日期的考试</span>
+        <span class="strip-right">无广告<span>·</span>无社区<span>·</span>无资讯流</span>
+      </div>
+    </div>
+
+    <!-- ============ Story / Letter ============ -->
+    <section class="story" id="story">
+      <div class="wrap story-grid">
+        <div class="story-side" data-reveal="0">
+          <p class="kicker">写在前面</p>
+          <h2 class="h2 display">资料从来不缺，<br>缺的是把今天过完。</h2>
+          <figure class="polaroid">
+            <img src="assets/img/art-focus.webp" width="720" height="1067" alt="日拱插画：女孩伏案写字，身后是勾选清单与计时器" loading="lazy">
+            <figcaption>计划不是贴在墙上的，<br>是今天坐下来写完的那一页。</figcaption>
+          </figure>
+        </div>
+
+        <div class="letter">
+          <p>决定考的那一刻，人是热的。买书、存网盘、列书单，一个晚上能做很多事。可第二天早上坐下来，问题就来了：先看哪本？看到哪算完？今天只有两小时，够不够？</p>
+          <p>日拱最早是一张 <strong>468 天</strong> 的计划表。后来我们把它做成了一个 App，因为慢慢发现：计划写得再漂亮，如果落不到「今天」，如果临时加一节课、生一场病就要推倒重来，如果没人看着就坐不住——它最后只会变成相册里的一张截图。</p>
+          <p>所以日拱只做三件事：把到考前的每一天排出来；让你坐下来的时候手机只能用来学习；学完告诉你，这些天到底学进去了多少。学什么，还是交给你自己的课程和题目。</p>
+          <p>它不卖课，不卖焦虑，也不做社区。现在还在公开测试，会有不完美的地方；但每一条排进你计划里的任务，我们都希望它是真的能做完的。</p>
+          <p class="letter-sign">—— 日拱，写于 2026 年冬</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 01 Plan ============ -->
+    <section class="chapter" id="plan">
+      <div class="wrap">
+        <header class="chapter-head" data-reveal="0">
+          <p class="kicker">一 · 计划</p>
+          <h2 class="h2 display">先有一张真能执行的表。</h2>
+          <p class="chapter-lead">不用再问「今天该学什么」。填好考试类型、日期、科目和每天有空的时段，AI 会先问你几句——各科看到哪了、手头有什么资料、想考哪儿——再给一份从今天排到考前的草稿。你看过、点了确认，它才开始算数。</p>
+        </header>
+
+        <div class="plan-grid">
+          <figure class="plan-art" data-reveal="60">
+            <img src="assets/img/art-plan.webp" width="720" height="1067" alt="日拱插画：女孩和机器人一起看向通往山顶的路线，旁边是一页勾选日历" loading="lazy">
+          </figure>
+
+          <div class="plan-stage">
+            <figure class="phone phone-plan" data-reveal="140">
+              <img src="assets/img/app-plan.webp" width="540" height="1200" alt="日拱 App 计划页：2027 考研本校计算机全程计划，当前处于筑基期第 1 天" loading="lazy">
+            </figure>
+
+            <div class="draft-card" aria-label="计划草稿示意" data-reveal="260">
+              <span class="stamp">草稿 · 待确认</span>
+              <p class="draft-title">2027 考研 · 全程计划</p>
+              <p class="draft-sub">2026.12.16 — 2027.12.25 · 共 4 个阶段</p>
+              <ol class="draft-stages">
+                <li><b>筑基期</b><em>12 月 – 5 月</em><span>数学一打底，408 教材一轮，英语保温</span></li>
+                <li><b>强化期</b><em>6 月 – 8 月</em><span>专题精讲与刷题，英语阅读题型、写作起步</span></li>
+                <li><b>专项突破期</b><em>9 月 – 11 月中</em><span>薄弱专题、高频大题，套卷开始限时</span></li>
+                <li><b>冲刺期</b><em>11 月下 – 12 月</em><span>真题模考与复盘，不再开新内容</span></li>
+              </ol>
+              <p class="draft-foot">确认前只是草稿；确认后才写进你的计划，旧计划自动归档。</p>
+            </div>
+          </div>
+        </div>
+
+        <ul class="plan-points">
+          <li data-reveal="0">
+            <h3>按考试生成，不套模板</h3>
+            <p>考研、考公、专升本、法考，阶段怎么分、每周推到哪，都跟着你的考期和科目走。</p>
+          </li>
+          <li data-reveal="90">
+            <h3>有变动，直接说</h3>
+            <p>加课、生病、状态不好，告诉 AI 发生了什么。调整只动近期安排，确认后才生效，还能撤销。</p>
+          </li>
+          <li data-reveal="180">
+            <h3>课表也能丢给它</h3>
+            <p>上传课表截图自动识别固定占用，把有课的时间从计划里避开；识别不准可以手动改。</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============ 02 Focus ============ -->
+    <section class="chapter chapter-tint" id="focus">
+      <div class="wrap">
+        <header class="chapter-head" data-reveal="0">
+          <p class="kicker">二 · 专注</p>
+          <h2 class="h2 display">坐下来，比什么都难。</h2>
+          <p class="chapter-lead">番茄钟、正计时、倒计时三种模式，按你的习惯来。计时只认单调时钟：息屏、切后台、改系统时间，甚至进程被系统回收，回来时它都还在原地。</p>
+        </header>
+
+        <div class="focus-grid">
+          <article class="focus-timer" data-reveal="0">
+            <figure class="phone phone-focus">
+              <img src="assets/img/app-focus.webp" width="540" height="1200" alt="日拱 App 专注页：正在计时的专注界面，显示暂停与结束并记录" loading="lazy">
+            </figure>
+            <div class="focus-timer-copy">
+              <h3 class="h3">不会自己偷懒的计时器</h3>
+              <p>暂停超过 5 分钟自动恢复计时，防止无限暂停刷记录；放弃专注要长按 1.5 秒，手滑点不掉。</p>
+              <p>专注结束后，时长自动记到对应的科目和任务上，不用再拿小本子补记。</p>
+            </div>
+          </article>
+
+          <article class="focus-shield" data-reveal="120">
+            <img class="focus-art" src="assets/img/art-shield.webp" width="720" height="1067" alt="日拱插画：女孩在台灯下写字，四周罩着一层柔和的保护光罩" loading="lazy">
+            <div class="focus-shield-copy">
+              <h3 class="h3">管不住手时，让手机只剩学习</h3>
+              <p>学霸模式有两种强度，按你当天的自控力挑一个：</p>
+              <div class="mode-switch" role="group" aria-label="学霸模式强度">
+                <button type="button" class="mode-btn is-on" data-mode="std" aria-pressed="true">标准模式</button>
+                <button type="button" class="mode-btn" data-mode="strict" aria-pressed="false">严格模式</button>
+              </div>
+              <p class="mode-line" aria-live="polite" data-std="举个例子：查单词时打开词典会被放行，顺手点开短视频则会被拉回日拱专注页。" data-strict="举个例子：切去回条消息会被立刻拉回专注页，想离开只能等计时结束或输入 6 位紧急密码。">举个例子：查单词时打开词典会被放行，顺手点开短视频则会被拉回日拱专注页。</p>
+              <div class="rules">
+                <div data-rule="std" class="is-on"><b>标准</b><span>只放行白名单 App，其余打开就被拉回日拱</span></div>
+                <div data-rule="strict"><b>严格</b><span>计时结束或输入紧急密码前，只能待在专注页</span></div>
+              </div>
+              <p class="fineprint">需要按引导授予「使用情况访问」权限，严格拦截还需要悬浮窗权限。未授权时拦截会减弱，但计时本身不受影响；紧急密码只保存哈希。</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 03 Review ============ -->
+    <section class="chapter" id="review">
+      <div class="wrap">
+        <header class="chapter-head chapter-split" data-reveal="0">
+          <div>
+            <p class="kicker">三 · 复盘</p>
+            <h2 class="h2 display">努力不该只是一种感觉。</h2>
+          </div>
+          <p class="chapter-lead">学了多少、偏没偏科、什么时候效率最高，统计页都摊开给你看。睡前 3 问、周复盘、月复盘，把「学过」慢慢变成<span class="nw">「学会」</span>。</p>
+        </header>
+
+        <div class="review-grid">
+          <figure class="review-shot review-shot-a" data-reveal="0">
+            <img src="assets/img/app-stats.webp" width="540" height="1200" alt="日拱统计页：今日净专注 3 小时 50 分、4 个番茄、连续打卡 10 天，以及各科投入占比" loading="lazy">
+          </figure>
+          <figure class="review-shot review-shot-b" data-reveal="140">
+            <img src="assets/img/app-charts.webp" width="540" height="1200" alt="日拱统计页：24 小时专注分布、一周节奏柱状图和近 15 周打卡热力图" loading="lazy">
+          </figure>
+
+          <div class="review-notes" data-reveal="260">
+            <p class="kicker">睡前三问</p>
+            <ol class="three-questions">
+              <li>今天完成了什么？</li>
+              <li>哪个知识点最模糊？</li>
+              <li>明天最重要的那件事是什么？</li>
+            </ol>
+            <p>答完就睡。第二天打开今日页，第一眼看到的就是昨晚写下的那件事。</p>
+            <ul class="review-tags">
+              <li>今日 / 本周 / 本月 / 累计</li>
+              <li>科目占比与 14 天趋势</li>
+              <li>24 小时效率分布</li>
+              <li>15 周打卡热力图</li>
+              <li>周复盘 · 月复盘</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Engine ============ -->
+    <section class="engine" id="engine">
+      <div class="wrap">
+        <div class="engine-top" data-reveal="0">
+          <div>
+            <p class="kicker on-dark">AI 计划是怎么排出来的</p>
+            <h2 class="h2 display on-dark">让模型写内容，<br>让程序算时间。</h2>
+          </div>
+          <p class="engine-lead">一份能执行的计划，难的不是写得漂亮，而是日期算得准、科目不偏、每天装得下。日拱把这两件事拆开：模型负责阶段主线和每周任务内容，时间、容量和校验交给确定性的程序。</p>
+        </div>
+
+        <div class="engine-body">
+          <ol class="engine-list">
+            <li data-reveal="0">
+              <b>日期和容量是算出来的</b>
+              <p>从今天到考前的每一天、每个时段能装多少分钟、各科至少分到多少，由服务端计算并复算一遍；模型不碰时间账。</p>
+            </li>
+            <li data-reveal="90">
+              <b>排完会自己检查</b>
+              <p>自动核对容量、科目覆盖、周与周重复和日期合法性；哪儿出问题只修那一周，不整份重推，另有独立评审复核。</p>
+            </li>
+            <li data-reveal="180">
+              <b>改动只动该动的地方</b>
+              <p>生成失败时保留你现在用的计划，不留下半截安排；调整单确认后原地重排，旧版本归档，随时可以撤销。</p>
+            </li>
+          </ol>
+
+          <div class="slip" aria-label="计划生成流程示意" data-reveal="160">
+            <p class="slip-head"><span class="slip-title">计划生成记录</span><span class="slip-tag">流程示意</span><button type="button" class="slip-replay">重播</button></p>
+            <ul>
+              <li><i>1</i>读取备考档案：考研 · 2027-12-25 · 四门科目</li>
+              <li><i>2</i>计算可用时段：周三下午已避开课程</li>
+              <li><i>3</i>生成阶段主线：筑基 / 强化 / 专项突破 / 冲刺</li>
+              <li><i>4</i>校验 53 周：容量、覆盖、重复、日期<b>通过</b></li>
+              <li><i>5</i>等待你确认——未确认前不动现有计划</li>
+            </ul>
+            <p class="slip-foot">草稿已生成 · 尚未生效</p>
+          </div>
+        </div>
+
+        <p class="engine-foot">生成进度实时推送 · 确认前校验档案与进度快照 · 旧计划归档，可回看历史版本</p>
+      </div>
+    </section>
+
+    <!-- ============ Fit ============ -->
+    <section class="fit" id="who">
+      <div class="wrap">
+        <div class="fit-head" data-reveal="0">
+          <p class="kicker">它适合谁</p>
+          <h2 class="h2 display">它是学习执行系统，<br>不是资料仓库。</h2>
+          <p class="fit-lead">日拱不提供网课、题库、研友社区和资讯流。我们把力气都花在「怎么学」和「学得怎么样」上——如果这正是你缺的那一块，它会很合手。</p>
+        </div>
+
+        <div class="fit-cols">
+          <div class="fit-col" data-reveal="0">
+            <h3><span class="mark ok" aria-hidden="true"></span>适合这样的你</h3>
+            <ul>
+              <li>有明确的考试目标（考研、考公、专升本、法考或其他），但不知道怎么把目标拆成每天的任务。</li>
+              <li>计划常被上课、实习、临时事情打乱，需要一种能随时调整、而不是推倒重来的方式。</li>
+              <li>容易分心，希望学习时手机只能用来学习，而不是靠意志力和短视频抢注意力。</li>
+              <li>想知道自己每天到底学了多少、各科有没有偏科，用数据决定下一步往哪用力。</li>
+            </ul>
+          </div>
+          <div class="fit-col fit-no" data-reveal="140">
+            <h3><span class="mark no" aria-hidden="true"></span>可能不适合你</h3>
+            <ul>
+              <li>主要想找网课、刷题库、找研友或看备考资讯——这些日拱都不做，它只负责把学习这件事执行下去。</li>
+              <li>希望 AI 直接替你学习或押题。日拱排的是可执行的学习安排，AI 内容仅供参考，仍需要你自己坐下来学。</li>
+              <li>暂时不用 Android 手机。日拱目前只有 Android 客户端，支持 Android 10 及以上。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Honest ============ -->
+    <section class="honest" id="honest">
+      <div class="wrap">
+        <header class="honest-head" data-reveal="0">
+          <p class="kicker">坦诚说明</p>
+          <h2 class="h2 display">免费，无广告，<span class="ink-mark">数据归你<svg class="brush" viewBox="0 0 240 22" preserveAspectRatio="none" aria-hidden="true"><path d="M4 14 C 48 6, 96 7, 140 11 S 204 16, 236 8" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/></svg></span>。</h2>
+          <p class="honest-lead">日拱现在处于公开测试阶段，功能和界面都可能继续调整。下面几件事，我们想先说清楚。</p>
+        </header>
+
+        <dl class="ledger" data-reveal="60">
+          <div>
+            <dt>费用</dt>
+            <dd><strong>现在完全免费</strong>，没有订阅，也没有广告。AI 功能对新用户赠送 100 万 token 的新手额度，约够生成 2 次全程计划；用完后在「我的 → AI 设置」里填写自己的大模型 API Key 继续使用，走你自己的额度。</dd>
+          </div>
+          <div>
+            <dt>数据</dt>
+            <dd>只收集让「多设备同步同一份学习记录」跑起来所必需的数据。<strong>不收集通讯录、短信、相册、位置</strong>，也没有接入任何第三方广告或统计 SDK。</dd>
+          </div>
+          <div>
+            <dt>控制权</dt>
+            <dd>在「我的」页面可以<strong>导出全部数据</strong>（一份完整的 JSON 文件）；注销账号需两步确认，服务端会删除账号及其全部学习数据，本机数据一并清除。</dd>
+          </div>
+          <div>
+            <dt>安全</dt>
+            <dd>密码以加盐哈希存储，服务端不保存明文；访问令牌短期有效、刷新令牌可轮换；不同用户的数据按账号隔离，接口层强制校验归属。</dd>
+          </div>
+        </dl>
+
+        <p class="honest-links" data-reveal="160">
+          <a href="privacy.html">阅读完整的《隐私政策》<span aria-hidden="true">→</span></a>
+          <a href="terms.html">阅读《用户协议》<span aria-hidden="true">→</span></a>
+        </p>
+      </div>
+    </section>
+
+    <!-- ============ Download ============ -->
+    <section class="download" id="download">
+      <div class="dl-glow" aria-hidden="true"></div>
+      <div class="wrap dl-in" data-reveal="0">
+        <img class="dl-icon" src="assets/icon.svg" width="76" height="76" alt="日拱应用图标：米白勾选方块与升起的太阳">
+        <h2 class="display on-dark">今天，先拱一卒。</h2>
+        <p class="dl-lead">下载 Android 版，花十分钟填好备考档案，把从今天到考前的每一天排出来。<br>剩下的，就是坐下来，完成今天。</p>
+
+        <div class="dl-cta">
+          <a class="btn btn-primary btn-lg js-download" href="https://api.sunpush.top/api/v1/app/download/29" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>
+            下载 Android 版（APK）
+          </a>
+          <p class="dl-meta"><span data-dl-version>v1.0.0-beta18</span><span>Android 10 及以上</span><span data-dl-size>APK 安装包</span></p>
+        </div>
+
+        <ol class="dl-steps">
+          <li data-reveal="0"><i>1</i><span>点击下载 APK 到手机；用电脑下载的话，传回手机即可。</span></li>
+          <li data-reveal="90"><i>2</i><span>安装时如提示，请在系统设置里允许「安装未知来源应用」。</span></li>
+          <li data-reveal="180"><i>3</i><span>注册登录，填好备考档案，和 AI 聊几分钟生成第一份计划。</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ============ FAQ ============ -->
+    <section class="faq" id="faq">
+      <div class="wrap faq-grid">
+        <div class="faq-side" data-reveal="0">
+          <p class="kicker on-dark">常见问题</p>
+          <h2 class="h2 display">你可能<br>还想知道</h2>
+          <p class="faq-side-note">没找到答案？下载登录后，可以在「我的」里找到应用内反馈入口，我们会看到。</p>
+        </div>
+
+        <div class="faq-list" data-reveal="100">
+          <details class="faq-item" open>
+            <summary>日拱支持哪些考试？</summary>
+            <div class="faq-body">考研、考公、专升本、法考，以及其他有明确考试日期的备考。阶段怎么划分、每周学什么，会按考试类型、你的考试日期和个人档案生成，而不是套用一张固定的考研模板。</div>
+          </details>
+          <details class="faq-item">
+            <summary>AI 排的计划靠谱吗？</summary>
+            <div class="faq-body">日期、每天可用时间和各科配额由服务端计算并反复校验，模型只负责阶段主线和每周任务内容。生成后系统会检查<strong>容量、科目覆盖、周重复和日期合法性</strong>，出问题只修复对应的那一周；还有独立评审做复核。你可以先看草稿，确认之后计划才生效。</div>
+          </details>
+          <details class="faq-item">
+            <summary>断网还能用吗？</summary>
+            <div class="faq-body">首次使用需要登录。登录之后，即使断网也可以照常<strong>计时、看本地任务和已有统计</strong>；云端计划与同步会在恢复联网后自动补齐。</div>
+          </details>
+          <details class="faq-item">
+            <summary>学霸模式需要什么权限？</summary>
+            <div class="faq-body">需要按引导授予「使用情况访问」权限，部分严格拦截还需要悬浮窗权限。未授权时拦截能力会减弱，但<strong>计时本身不受影响</strong>。严格模式的紧急密码只保存哈希，用于紧急退出。</div>
+          </details>
+          <details class="faq-item">
+            <summary>换手机后，数据还在吗？</summary>
+            <div class="faq-body">在的。同一账号登录后，计划和进度会自动同步，还能看到另一台设备是否正在专注。在「我的 → 设备管理」里可以查看登录过的设备，并单独退出某一台。</div>
+          </details>
+          <details class="faq-item">
+            <summary>以后会收费或加广告吗？</summary>
+            <div class="faq-body">现在完全免费，没有订阅和广告，也没有社区和资讯流。新用户赠送 100 万 token 的新手额度，约够生成 2 次全程计划；用完后在「我的 → AI 设置」里填写自己的大模型 API Key 继续使用，走你自己的额度。部分厂商注册即送免费额度，可以先试用，具体以厂商页面为准。任何涉及费用的调整，都会提前在 App 内明确告知。</div>
+          </details>
+          <details class="faq-item">
+            <summary>为什么没有网课和题库？</summary>
+            <div class="faq-body">学什么，交给课程和题库；日拱只负责「怎么学」和「学得怎么样」。不塞内容消费，是为了让打开 App 的每一分钟都用在执行计划上。</div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="site-foot">
+    <div class="wrap">
+      <div class="foot-grid">
+        <div class="foot-brand">
+          <a class="logo" href="#top" aria-label="回到顶部">
+            <img src="assets/icon.svg" width="34" height="34" alt="">
+            <span class="logo-name">日拱</span>
+            <span class="logo-tag">RIGONG</span>
+          </a>
+          <p>日拱一卒，功不唐捐。帮备考的人把「想考上」落到今天学什么、学多久、学得怎么样。</p>
+        </div>
+
+        <div class="foot-col">
+          <h4>产品</h4>
+          <ul>
+            <li><a href="#story">为什么做日拱</a></li>
+            <li><a href="#plan">AI 全程计划</a></li>
+            <li><a href="#focus">专注与学霸模式</a></li>
+            <li><a href="#review">统计与复盘</a></li>
+            <li><a href="#engine">计划是怎么排的</a></li>
+          </ul>
+        </div>
+
+        <div class="foot-col">
+          <h4>说明与条款</h4>
+          <ul>
+            <li><a href="#honest">坦诚说明</a></li>
+            <li><a href="privacy.html">隐私政策</a></li>
+            <li><a href="terms.html">用户协议</a></li>
+            <li><a href="#faq">常见问题</a></li>
+          </ul>
+        </div>
+
+        <div class="foot-col">
+          <h4>下载</h4>
+          <ul>
+            <li><a class="js-download" href="https://api.sunpush.top/api/v1/app/download/29" target="_blank" rel="noopener">下载 Android 版</a></li>
+            <li><a href="#download">安装步骤</a></li>
+            <li><span>支持 Android 10 及以上</span></li>
+            <li><span>当前版本 1.0.0-beta18</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="foot-bottom">
+        <span>© 2026 日拱 · 保留所有权利</span>
+        <span>备案号：<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">豫ICP备2026063625号-1A</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <a class="to-top" id="toTop" href="#top" aria-label="回到顶部">
+    <svg class="to-top-ring" viewBox="0 0 48 48" aria-hidden="true"><circle class="ring-bg" cx="24" cy="24" r="21"/><circle class="ring" cx="24" cy="24" r="21"/></svg>
+    <svg class="to-top-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6 11.5 12 5.5l6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </a>
+
+  <script src="assets/app.js" defer></script>
+</body>
+</html>

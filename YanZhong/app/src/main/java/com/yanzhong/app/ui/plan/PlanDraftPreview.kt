@@ -173,6 +173,8 @@ internal fun renderDraftHtml(draft: PlanDto, diff: TodayItemDiff, today: LocalDa
         }
         append("</section>")
     }
+    // AI 生成内容必须显式标识:草稿预览与调整卡、计划文档同一句文案
+    append("<p class='muted' style='text-align:center;margin-top:18px'>以上内容由 AI 生成，仅供参考</p>")
     append("</main></body></html>")
 }
 

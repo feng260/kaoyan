@@ -154,7 +154,7 @@ fun PlanScreen(padding: PaddingValues, navController: NavHostController) {
             item {
                 PageHeader(
                     title = "计划",
-                    meta = "AI 按你的备考档案排的计划",
+                    meta = if (serverPlan?.source == "rule") "内置备考模板排的计划（未使用 AI）" else "AI 按你的备考档案排的计划",
                     actions = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             GuideAnchor(GuideAnchors.PLAN_HISTORY_ACTION) {
@@ -208,11 +208,13 @@ fun PlanScreen(padding: PaddingValues, navController: NavHostController) {
                                         }
                                     }
                                     // 教练卡:服务端体检发现需要干预时,把一句话建议直接带进调整对话
-                                    checkup?.suggestedMessage?.takeIf { it.isNotBlank() }?.let { prefill ->
-                                        PlanCoachCard(
-                                            message = checkup?.suggestion?.takeIf { it.isNotBlank() } ?: prefill,
-                                            onAdjust = { navController.navigate(Routes.planInterview("adjust", prefill)) }
-                                        )
+                                    if (readyPlan.source != "rule") {
+                                        checkup?.suggestedMessage?.takeIf { it.isNotBlank() }?.let { prefill ->
+                                            PlanCoachCard(
+                                                message = checkup?.suggestion?.takeIf { it.isNotBlank() } ?: prefill,
+                                                onAdjust = { navController.navigate(Routes.planInterview("adjust", prefill)) }
+                                            )
+                                        }
                                     }
                                     ServerPlanSummary(
                                         plan = readyPlan,
@@ -235,8 +237,11 @@ fun PlanScreen(padding: PaddingValues, navController: NavHostController) {
                                         onDeleteItem = vm::deleteItem,
                                         onOpenSetup = { navController.navigate(Routes.planSetup()) },
                                         onOpenAssistant = {
-                                            // 显式声明「调整模式」:面谈页只看有没有生效计划的话,这条入口也会被猜成制定
-                                            navController.navigate(Routes.planInterview("adjust"))
+                                            if (readyPlan.source == "rule") {
+                                                navController.navigate(Routes.planTemplate(targetType = readyPlan.targetType, mode = "adjust"))
+                                            } else {
+                                                navController.navigate(Routes.planInterview("adjust"))
+                                            }
                                         },
                                         onOpenDocument = { navController.navigate(Routes.PLAN_DOCUMENT) },
                                         onOpenHistory = { navController.navigate(Routes.PLAN_HISTORY) }
@@ -252,11 +257,11 @@ fun PlanScreen(padding: PaddingValues, navController: NavHostController) {
                             onPrimary = { navController.navigate(Routes.ACCOUNT) }
                         )
                         PlanDisplayState.NO_PLAN -> PlanActionCard(
-                            icon = AppIcons.Chat,
+                            icon = AppIcons.ClipboardList,
                             title = "还没有学习计划",
-                            desc = "和 AI 聊 5 分钟，按目标院校与每天可用时间排一份全程计划。",
+                            desc = "AI 对话定制，或用备考风格模板直接生成——没有 API Key 也能排好全程计划。",
                             primaryLabel = "开始制定",
-                            onPrimary = { navController.navigate(Routes.planInterview()) },
+                            onPrimary = { navController.navigate(Routes.planMethod()) },
                             secondaryLabel = "看历史计划",
                             onSecondary = { navController.navigate(Routes.PLAN_HISTORY) }
                         )
@@ -492,8 +497,8 @@ private fun ServerPlanSummary(
         RowGroup {
             ListRow(
                 title = "调整近期计划",
-                subtitle = "临时有事、生病、换课表，说一句就重排",
-                icon = AppIcons.Chat,
+                subtitle = if (plan.source == "rule") "临时有事、进度落后，一键减负或重排（不用 AI）" else "临时有事、生病、换课表，说一句就重排",
+                icon = if (plan.source == "rule") AppIcons.Sliders else AppIcons.Chat,
                 onClick = onOpenAssistant
             )
             RowDivider()

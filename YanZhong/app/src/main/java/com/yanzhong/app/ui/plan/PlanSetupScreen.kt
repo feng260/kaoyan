@@ -57,9 +57,8 @@ fun PlanSetupScreen(padding: PaddingValues, navController: NavHostController, pr
                 navController.previousBackStackEntry?.savedStateHandle?.set(Routes.EXTRA_PLAN_PROFILE_SAVED, true)
                 navController.popBackStack()
             } else {
-                // 这条路径就是「调整档案并重新生成」:档案已改、计划必然重排,所以把模式直接写进路由,
-                // 让面谈页确定性地走制定模式,而不是靠「有没有生效计划」去猜成行程小助手
-                navController.navigate(Routes.planInterview("build")) {
+                // 档案已改：进入制定方式选择页，用户自选 AI 定制或内置模板（无 AI）
+                navController.navigate(Routes.planMethod()) {
                     popUpTo(Routes.PLAN_SETUP) { inclusive = true }
                 }
             }
@@ -77,13 +76,13 @@ fun PlanSetupScreen(padding: PaddingValues, navController: NavHostController, pr
         ) {
             SubPageHeader(
                 title = "制定备考档案",
-                meta = "AI 按这份档案排计划",
+                meta = "AI 与内置模板都会参考这份档案",
                 onBack = { navController.popBackStack() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
             )
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Text(
-                    "保存后继续面谈，确认草稿前不会替换现有计划",
+                    "保存后可自由选择 AI 对话定制或内置模板生成，确认草稿前不会替换现有计划",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -187,7 +186,9 @@ fun PlanSetupScreen(padding: PaddingValues, navController: NavHostController, pr
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
                         val lastStep = state.step >= ONBOARDING_STEPS - 1
                         PrimaryButton(
-                            text = if (lastStep) "保存档案并继续面谈" else "下一步",
+                            text = if (lastStep) {
+                                if (profileOnly) "保存备考档案" else "保存档案并选择生成方式"
+                            } else "下一步",
                             onClick = { if (lastStep) vm.saveProfileOnly() else vm.next() },
                             enabled = !state.busy
                         )
