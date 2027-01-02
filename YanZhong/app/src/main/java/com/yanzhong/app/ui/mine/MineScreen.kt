@@ -506,7 +506,7 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
             text = {
                 Column {
                     Text(
-                        "哪一步卡住了、你希望它变成什么样，直接说。会一并附上版本与机型，不含学习数据。",
+                        "哪一步卡住了、你希望它变成什么样，直接说。会一并附上版本、机型与最近一次错误码，不含学习数据。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -534,7 +534,8 @@ fun MineScreen(padding: PaddingValues, navController: NavHostController) {
                                         message = feedbackText.trim(),
                                         appVersion = BuildConfig.VERSION_NAME,
                                         osVersion = "Android ${Build.VERSION.RELEASE}",
-                                        errorCode = com.yanzhong.app.util.CrashReporter.lastCrashCode(context),
+                                        errorCode = com.yanzhong.app.data.remote.LastApiError.code
+                                            ?: com.yanzhong.app.util.CrashReporter.lastCrashCode(context),
                                     ),
                                 )
                             }.isSuccess

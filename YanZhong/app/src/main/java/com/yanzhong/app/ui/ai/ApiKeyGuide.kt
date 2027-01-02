@@ -35,7 +35,7 @@ object ApiKeyGuide {
     const val FOCUS_CHOOSE = "choose"
     const val FOCUS_FAQ = "faq"
 
-    const val VERIFIED_AT = "2026-12-19"
+    const val VERIFIED_AT = "2027-01-02"
 
     const val DISCLAIMER =
         "各厂商的价格、赠送额度与可用模型会随时调整，这里只做方向性推荐，以官网政策为准。"
@@ -43,24 +43,8 @@ object ApiKeyGuide {
     const val SAFETY_TIP =
         "API Key 相当于你的账户密码：不要发给别人，也不要截图发到群里。只填在日拱里，怀疑泄露就去官网删除并重新创建。"
 
-    /** 排序:国内可直接开通的放前面,需海外支付方式的放最后 */
+    /** 排序:有免费额度的厂商放最前(与服务端 BYOK_PROVIDERS 一致),需海外支付方式的放最后 */
     val providers: List<ApiKeyGuideProvider> = listOf(
-        ApiKeyGuideProvider(
-            id = "deepseek",
-            name = "DeepSeek",
-            url = "https://platform.deepseek.com/api_keys",
-            note = "开放平台 → API keys",
-            docsUrl = "https://api-docs.deepseek.com/zh-cn/",
-            tags = listOf("按量付费", "需先充值"),
-            summary = "愿意花几块钱、想省心的首选。按量计费，充一点就能用很久。",
-            steps = listOf(
-                ApiKeyGuideStep("打开官网并登录", "点「去官网」打开 DeepSeek 开放平台（platform.deepseek.com），用手机号或微信登录。"),
-                ApiKeyGuideStep("先充一点余额", "左侧点「充值」，用微信 / 支付宝充一点（例如 10 元起，按用量扣费）。余额为 0 时 Key 用不了。"),
-                ApiKeyGuideStep("创建并复制 Key", "左侧点「API keys」→「创建 API key」→ 起个名字 → 复制 sk- 开头的那串（只完整显示一次）。"),
-                ApiKeyGuideStep("回日拱粘贴验证", "我的 → AI 设置 → 自带 API Key → 厂商选「DeepSeek」→ 粘贴 Key → 点「测试并保存」。")
-            ),
-            pitfalls = listOf("账户余额为 0 时接口会报 402。", "Key 忘了只能重新建一个，再回来更新。")
-        ),
         ApiKeyGuideProvider(
             id = "zhipu",
             name = "智谱",
@@ -139,6 +123,22 @@ object ApiKeyGuide {
             )
         ),
         ApiKeyGuideProvider(
+            id = "deepseek",
+            name = "DeepSeek",
+            url = "https://platform.deepseek.com/api_keys",
+            note = "开放平台 → API keys",
+            docsUrl = "https://api-docs.deepseek.com/zh-cn/",
+            tags = listOf("按量付费", "需先充值"),
+            summary = "愿意花几块钱、想省心的首选。按量计费，充一点就能用很久。",
+            steps = listOf(
+                ApiKeyGuideStep("打开官网并登录", "点「去官网」打开 DeepSeek 开放平台（platform.deepseek.com），用手机号或微信登录。"),
+                ApiKeyGuideStep("先充一点余额", "左侧点「充值」，用微信 / 支付宝充一点（例如 10 元起，按用量扣费）。余额为 0 时 Key 用不了。"),
+                ApiKeyGuideStep("创建并复制 Key", "左侧点「API keys」→「创建 API key」→ 起个名字 → 复制 sk- 开头的那串（只完整显示一次）。"),
+                ApiKeyGuideStep("回日拱粘贴验证", "我的 → AI 设置 → 自带 API Key → 厂商选「DeepSeek」→ 粘贴 Key → 点「测试并保存」。")
+            ),
+            pitfalls = listOf("账户余额为 0 时接口会报 402。", "Key 忘了只能重新建一个，再回来更新。")
+        ),
+        ApiKeyGuideProvider(
             id = "moonshot",
             name = "Kimi",
             url = "https://platform.kimi.com/console/api-keys",
@@ -195,8 +195,8 @@ object ApiKeyGuide {
 
     /** 顶部「30 秒选一家」:只做方向性建议,不写死价格 */
     val chooseHints: List<String> = listOf(
-        "想 0 元先跑通：智谱或硅基流动看看有没有免费模型；阿里云百炼新用户每个模型送 100 万 tokens（90 天），记得先开「用完即停」。",
-        "愿意花几块钱、想省心：DeepSeek。按量计费，充一点就能用很久；一次全程计划生成约 50 万 tokens，通常几块钱以内（估算，以官网为准）。",
+        "想 0 元先跑通：智谱、硅基流动、通义千问、火山方舟都有免费额度或免费模型（具体以官网为准）；阿里云百炼新用户每个模型送 100 万 tokens（90 天），记得先开「用完即停」。",
+        "愿意花几块钱、想省心：DeepSeek。按量计费，充一点就能用很久；一次全程计划生成约 20 万 tokens（实测），通常几块钱以内（估算，以官网为准）。",
         "想用豆包：火山方舟（要实名 + 开通模型 + 模型 ID）；OpenAI 需要海外支付方式，放在最后。"
     )
 
@@ -223,7 +223,7 @@ object ApiKeyGuide {
         ),
         ApiKeyGuideFaq(
             "要花多少钱？会不会乱扣费？",
-            "按用量（token）计费。一次全程计划生成约 50 万 tokens，通常几块钱以内（估算，以官网价格为准）。怕扣费就在百炼 / 方舟控制台开启「用完即停 / 安心体验」；日拱只有你点生成时才会调用。"
+            "按用量（token）计费。一次全程计划生成约 20 万 tokens（实测面谈+生成+文档约 19 万），通常几块钱以内（估算，以官网价格为准）。怕扣费就在百炼 / 方舟控制台开启「用完即停 / 安心体验」；日拱只有你点生成时才会调用。"
         ),
         ApiKeyGuideFaq(
             "要不要实名？要身份证吗？",

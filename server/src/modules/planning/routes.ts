@@ -351,8 +351,8 @@ router.get('/plans/draft', requireAuth, async ctx => {
  * 文档页只需要这份 8 章文档)。必须注册在 `/plans/:id` 之前。
  */
 router.get('/plans/active/document', requireAuth, async ctx => {
-  const document = await planningService.getActiveDocument(ctx.state.auth!.userGuid)
-  ctx.body = { document, serverTime: Date.now() }
+  const active = await planningService.getActiveDocument(ctx.state.auth!.userGuid)
+  ctx.body = { document: active?.document ?? null, source: active?.source ?? null, serverTime: Date.now() }
 })
 
 /**

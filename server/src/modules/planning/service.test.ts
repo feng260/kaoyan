@@ -3562,3 +3562,22 @@ test('brief: 已掌握章节随补丁保存；开关开启时返回 chapterOptio
   const plain = await serviceWith(fake2).getBrief(USER)
   assert.deepEqual(plain.chapterOptions, {})
 })
+
+test('getActiveDocument:带回生效计划来源 source,供文档页区分 AI 计划与模板计划', async () => {
+  const fake = createFakeDb()
+  fake.state.plans.push({
+    id: 1, userGuid: USER, version: 1, status: 'archived', source: 'ai',
+    documentJson: JSON.stringify({ title: '旧计划', chapters: [] }),
+  })
+  fake.state.plans.push({
+    id: 2, userGuid: USER, version: 2, status: 'active', source: 'rule',
+    documentJson: JSON.stringify({ title: '模板计划书', chapters: [] }),
+  })
+  const service = serviceWith(fake)
+  const active = await service.getActiveDocument(USER)
+  assert.equal(active?.source, 'rule')
+  assert.equal(active?.document?.title, '模板计划书')
+
+  const empty = createFakeDb()
+  assert.equal(await serviceWith(empty).getActiveDocument(USER), null)
+})

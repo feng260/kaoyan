@@ -7,6 +7,7 @@ import okhttp3.Request
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
@@ -60,6 +61,36 @@ class ApiErrorTest {
     @Test
     fun retryAfterIsNullForNonHttpErrors() {
         assertNull(SocketTimeoutException().retryAfterSeconds())
+    }
+
+    @Test
+    fun parseErrorCodeReadsEnvelopeError() {
+        assertEquals(
+            "AI_QUOTA_EXCEEDED",
+            parseErrorCode("""{"error":"AI_QUOTA_EXCEEDED","message":"免费额度已用完"}""")
+        )
+    }
+
+    @Test
+    fun parseErrorCodeReturnsNullForMalformedOrMissingError() {
+        assertNull(parseErrorCode(null))
+        assertNull(parseErrorCode(""))
+        assertNull(parseErrorCode("""{"oops":"""))
+        assertNull(parseErrorCode("""{"message":"只有 message 没有 error"}"""))
+    }
+
+    @Test
+    fun lastApiErrorKeepsLatestCodeAndStatus() {
+        LastApiError.clear()
+        assertNull(LastApiError.code)
+        LastApiError.record(402, "AI_QUOTA_EXCEEDED")
+        LastApiError.record(400, "BYOK_VERIFY_FAILED")
+        assertEquals("BYOK_VERIFY_FAILED", LastApiError.code)
+        assertEquals(400, LastApiError.httpStatus)
+        LastApiError.clear()
+        assertNull(LastApiError.code)
+        assertEquals(0, LastApiError.httpStatus)
+        assertTrue(LastApiError.code == null)
     }
 
     private fun httpError(code: Int, body: String): HttpException =

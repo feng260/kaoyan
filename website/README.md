@@ -78,7 +78,7 @@ npx serve .          # 或 python -m http.server 8080
 
 ## 下载按钮如何工作
 
-- 页面内所有 `.js-download` 按钮默认指向 `https://api.sunpush.top/api/v1/app/download/25`（1.0.0-beta14）。
+- 页面内所有 `.js-download` 按钮默认指向 `https://api.sunpush.top/api/v1/app/download/30`（1.0.0-beta19）。
 - 打开页面时会请求 `GET https://api.sunpush.top/api/v1/app/latest`，成功后自动把按钮替换为最新版本的 `downloadUrl`，并更新版本号与包大小；接口不可达或跨域受限时保留静态兜底，不影响下载。
 
 ## 部署
@@ -140,7 +140,7 @@ api.sunpush.top {
 ## 维护约定
 
 - **协议同源**：`privacy.html`、`terms.html` 的正文来自 `server/public/`，只额外加了站点头部与品牌配色。协议内容更新时，请两边同步；站内两页之间的链接已改为相对路径 `privacy.html` / `terms.html`。
-- **下载版本**：`index.html` 里写死的 `versionCode 25 / 1.0.0-beta14` 只作兜底；发新版后页面会自动读取最新版本。页脚「当前版本」也由脚本同步。
+- **下载版本**：`index.html` 里写死的 `versionCode 30 / 1.0.0-beta19` 只作兜底；发新版后页面会自动读取最新版本。页脚「当前版本」也由脚本同步。
 - **截图**：手机框内素材统一 540×1200（2:5），来自 1080×2400 原图等比缩小。更新时保持相同比例，并同步改 `<img>` 的 `width`/`height` 与 `alt` 里的数字（例如「373 天 21 时」「3 小时 50 分」）。
 - **字体**：正文走系统无衬线，只有标题与便利贴等「纸上文字」用思源宋体，改版时不要把正文也切到衬线子集上，否则字数一多就会缺字。
 - **备案号**：页脚链接到工信部备案系统，备案号为 `豫ICP备2026063625号-1A`，请勿删除。

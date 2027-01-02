@@ -366,7 +366,7 @@ private fun ByokCard(state: AiSettingsUiState, vm: AiSettingsViewModel, onOpenGu
             if (provider == null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "选好厂商会自动填好接口地址和默认模型。",
+                    "选好厂商会自动填好接口地址和默认模型；标「有免费额度」的注册后通常能免费用，具体以官网为准。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -529,11 +529,15 @@ private fun SavedKeySummary(saved: ByokDto) {
     }
 }
 
-private fun providerCaption(provider: ProviderDto): String? = when {
-    provider.id == "custom" -> "手动填写接口地址与模型"
-    provider.baseUrl.isBlank() -> null
-    provider.models.isNotEmpty() -> "${hostOf(provider.baseUrl)} · ${provider.models.first()}"
-    else -> hostOf(provider.baseUrl)
+private fun providerCaption(provider: ProviderDto): String? {
+    val badge = if (provider.freeQuota) "有免费额度" else null
+    val detail = when {
+        provider.id == "custom" -> "手动填写接口地址与模型"
+        provider.baseUrl.isBlank() -> null
+        provider.models.isNotEmpty() -> "${hostOf(provider.baseUrl)} · ${provider.models.first()}"
+        else -> hostOf(provider.baseUrl)
+    }
+    return listOfNotNull(badge, detail).joinToString(" · ").ifBlank { null }
 }
 
 private fun hostOf(baseUrl: String): String =

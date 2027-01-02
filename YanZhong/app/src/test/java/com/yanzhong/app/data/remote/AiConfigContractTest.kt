@@ -42,6 +42,18 @@ class AiConfigContractTest {
     }
 
     @Test
+    fun `厂商预设 freeQuota 缺省为 false,带字段时解析为 true`() {
+        val old = json.decodeFromString<ProviderDto>(
+            """{"id":"deepseek","name":"DeepSeek","baseUrl":"https://api.deepseek.com","models":["deepseek-flash"]}"""
+        )
+        assertFalse(old.freeQuota)
+        val free = json.decodeFromString<ProviderDto>(
+            """{"id":"zhipu","name":"智谱","baseUrl":"https://open.bigmodel.cn/api/paas/v4","models":["glm-5.3-flash"],"freeQuota":true}"""
+        )
+        assertTrue(free.freeQuota)
+    }
+
+    @Test
     fun `用量响应里的 quota 缺省为 null`() {
         val usage = json.decodeFromString<AiUsageResp>("""{"today":{},"month":{}}""")
         assertNull(usage.quota)

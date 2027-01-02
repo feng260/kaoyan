@@ -381,10 +381,14 @@ fun PlanInterviewScreen(
             }
             InterviewPhase.SUCCESS -> SuccessContent(
                 plan = state.plan,
+                showByokHint = state.showByokHint,
                 onOpenDocument = {
                     navController.navigate(Routes.PLAN_DOCUMENT) {
                         popUpTo(Routes.PLAN_INTERVIEW) { inclusive = true }
                     }
+                },
+                onOpenAiSettings = {
+                    navController.navigate(Routes.AI_SETTINGS) { launchSingleTop = true }
                 },
                 onBack = { navController.popBackStack() },
             )
@@ -581,7 +585,13 @@ private fun parseModeIntent(raw: String): InterviewMode? = when (raw) {
  * 并指向文档页的「重新生成文档」入口。
  */
 @Composable
-private fun SuccessContent(plan: PlanDto?, onOpenDocument: () -> Unit, onBack: () -> Unit) {
+private fun SuccessContent(
+    plan: PlanDto?,
+    showByokHint: Boolean,
+    onOpenDocument: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onBack: () -> Unit,
+) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -609,6 +619,24 @@ private fun SuccessContent(plan: PlanDto?, onOpenDocument: () -> Unit, onBack: (
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (showByokHint) {
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        "以后调整计划会用你自己的 Key，没有的话去 AI 设置填一个，有免费的。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    TextAction(text = "去 AI 设置", onClick = onOpenAiSettings)
+                }
+            }
+        }
         Spacer(Modifier.height(32.dp))
         val documentMissing = plan != null && plan.document == null
         if (!documentMissing) {

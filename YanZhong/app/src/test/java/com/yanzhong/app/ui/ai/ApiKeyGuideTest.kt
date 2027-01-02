@@ -35,6 +35,21 @@ class ApiKeyGuideTest {
     }
 
     @Test
+    fun `有免费额度厂商排在前面,付费的 DeepSeek 在后`() {
+        val order = ApiKeyGuide.providers.map { it.id }
+        assertEquals(listOf("zhipu", "siliconflow", "dashscope", "volcengine"), order.take(4))
+        assertTrue(order.indexOf("deepseek") > order.indexOf("volcengine"))
+    }
+
+    @Test
+    fun `费用说明按实测 20 万 tokens 一次完整生成口径`() {
+        assertTrue(ApiKeyGuide.chooseHints.any { it.contains("20 万") })
+        assertTrue(ApiKeyGuide.faqs.any { it.answer.contains("20 万") })
+        assertTrue(ApiKeyGuide.chooseHints.none { it.contains("50 万") })
+        assertTrue(ApiKeyGuide.faqs.none { it.answer.contains("50 万") })
+    }
+
+    @Test
     fun `需要海外支付的厂商排在最后并注明`() {
         val last = ApiKeyGuide.providers.last()
         assertEquals("openai", last.id)

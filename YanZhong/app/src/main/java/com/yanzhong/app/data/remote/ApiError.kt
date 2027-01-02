@@ -37,6 +37,35 @@ private fun HttpException.serverMessage(): String? {
     }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
+/** 从错误信封里提取机器可读错误码(如 AI_QUOTA_EXCEEDED);解析失败返回 null。 */
+fun parseErrorCode(body: String?): String? {
+    if (body.isNullOrBlank()) return null
+    return runCatching {
+        Json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
+/**
+ * 最近一次业务失败的错误码(内存态):意见反馈提交时附带,便于定位用户当时卡在哪一步。
+ * 进程被杀后清空;崩溃场景由 CrashReporter 的异常类名兜底。
+ */
+object LastApiError {
+    @Volatile var code: String? = null
+        private set
+    @Volatile var httpStatus: Int = 0
+        private set
+
+    fun record(httpStatus: Int, code: String) {
+        this.httpStatus = httpStatus
+        this.code = code
+    }
+
+    fun clear() {
+        code = null
+        httpStatus = 0
+    }
+}
+
 /** 429 响应里的 Retry-After 秒数;非 429、缺头或值非法时返回 null */
 fun Throwable.retryAfterSeconds(): Int? = (this as? HttpException)
     ?.response()?.headers()?.get("Retry-After")

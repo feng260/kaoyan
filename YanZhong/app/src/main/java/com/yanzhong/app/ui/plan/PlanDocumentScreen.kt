@@ -83,6 +83,9 @@ import retrofit2.HttpException
  * 为什么不做成 WebView 直接塞 HTML:计划是账号级的活数据,还可能随档案调整重建,
  * 原生渲染才能跟其它页面共用配色与深浅色主题,而不是塞一份写死的网页。
  */
+/** 只有 AI 计划文档才挂「以上内容由 AI 生成」;模板计划(rule)与旧服务端未知来源(null)按 AI 处理保持原样 */
+internal fun planDocumentIsAiGenerated(source: String?): Boolean = source != "rule"
+
 @Composable
 fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController) {
     var loading by remember { mutableStateOf(true) }
@@ -91,6 +94,7 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
     var loadError by remember { mutableStateOf<String?>(null) }
     var missing by remember { mutableStateOf(false) }
     var document by remember { mutableStateOf<PlanDocumentDto?>(null) }
+    var planSource by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     var regenerating by remember { mutableStateOf(false) }
     var regenError by remember { mutableStateOf<String?>(null) }
@@ -133,16 +137,20 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
         loadError = null
         missing = false
         regenError = null
+        planSource = null
         // 优先走轻量端点(只回 document,不拉全量 items);仅当旧服务端没有该路由(404)时
         // 才回退全量拉取——其它异常是网络/服务端故障,必须如实报错而不是谎报"没生成"
-        val light = runCatching { ApiClient.aiApi().getActivePlanDocument().document }
+        val light = runCatching { ApiClient.aiApi().getActivePlanDocument() }
         var doc: PlanDocumentDto? = null
         if (light.isSuccess) {
-            doc = light.getOrNull()
+            doc = light.getOrNull()?.document
+            planSource = light.getOrNull()?.source
         } else {
             val e = light.exceptionOrNull()
             if (e is HttpException && e.code() == 404) {
-                doc = runCatching { ApiClient.api().getActivePlan().plan?.document }.getOrNull()
+                val full = runCatching { ApiClient.api().getActivePlan().plan }.getOrNull()
+                doc = full?.document
+                full?.source?.takeIf { it.isNotBlank() }?.let { planSource = it }
                 if (doc == null) loadError = "文档加载失败，请检查网络后重试"
             } else {
                 loadError = "文档加载失败，请检查网络后重试"
@@ -208,20 +216,30 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
                     Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
+                    val aiGenerated = planDocumentIsAiGenerated(planSource)
                     ErrorCard(
-                        message = if (missing) "这份计划还没有全程规划文档\n（生成计划时文档部分失败了，每日计划不受影响）"
-                        else loadError ?: "文档暂时打不开",
+                        message = when {
+                            !missing -> loadError ?: "文档暂时打不开"
+                            aiGenerated -> "这份计划还没有全程规划文档\n（生成计划时文档部分失败了，每日计划不受影响）"
+                            else -> "这份计划还没有生成全程规划文档"
+                        },
                         detail = regenError,
                         busy = regenerating,
-                        primaryLabel = if (missing) "重新生成文档（约 1-2 分钟）" else "重试",
-                        onPrimary = if (missing) ({ regenerate() }) else ({ reloadKey++ }),
+                        // 模板计划文档是规则派生的,缺了也不该走 AI 补生成(那会扣 AI 额度)
+                        primaryLabel = if (missing) (if (aiGenerated) "重新生成文档（约 1-2 分钟）" else "重试") else "重试",
+                        onPrimary = when {
+                            !missing -> ({ reloadKey++ })
+                            aiGenerated -> ({ regenerate() })
+                            else -> ({ reloadKey++ })
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 }
 
                 else -> DocumentBody(
                     document = document!!,
-                    bottomPadding = padding.calculateBottomPadding()
+                    bottomPadding = padding.calculateBottomPadding(),
+                    showAiNote = planDocumentIsAiGenerated(planSource)
                 )
             }
         }
@@ -229,7 +247,7 @@ fun PlanDocumentScreen(padding: PaddingValues, navController: NavHostController)
 }
 
 @Composable
-private fun DocumentBody(document: PlanDocumentDto, bottomPadding: Dp) {
+private fun DocumentBody(document: PlanDocumentDto, bottomPadding: Dp, showAiNote: Boolean) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val tocIndex by remember {
@@ -269,13 +287,15 @@ private fun DocumentBody(document: PlanDocumentDto, bottomPadding: Dp) {
                     DocumentChapter(document.chapters[index])
                 }
                 item(key = "ai-note") {
-                    Text(
-                        "以上内容由 AI 生成，仅供参考",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (showAiNote) {
+                        Text(
+                            "以上内容由 AI 生成，仅供参考",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }

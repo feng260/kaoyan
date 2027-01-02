@@ -1514,14 +1514,16 @@ export function createPlanningService(
       }
     },
 
-    /** 长文档轻量读取:文档页只需要 document,不值得把全量 items(数百 KB)一起拉下来 */
-    getActiveDocument: async (userGuid: string): Promise<PlanDocument | null> => {
+    /** 长文档轻量读取:文档页只需要 document,不值得把全量 items(数百 KB)一起拉下来;source 供客户端区分 AI/模板计划 */
+    getActiveDocument: async (userGuid: string): Promise<{ document: PlanDocument | null; source: string } | null> => {
       const row = await db.plan.findFirst({
         where: { userGuid, status: 'active' },
         orderBy: { version: 'desc' },
-        select: { documentJson: true },
+        select: { documentJson: true, source: true },
       })
-      return row ? (jsonObject(row.documentJson) as PlanDocument | null) : null
+      return row
+        ? { document: jsonObject(row.documentJson) as PlanDocument | null, source: row.source }
+        : null
     },
 
     /**

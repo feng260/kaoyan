@@ -57,7 +57,7 @@ class AiSettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         viewModelScope.launch {
             _ui.update { it.copy(loading = true, error = "") }
-            runCatching { ApiClient.api().getAiConfig(deviceUtcOffsetMinutes()) }
+            runCatching { ApiClient.api().getAiConfig(deviceUtcOffsetMinutes(), "settings") }
                 .fold(onSuccess = { apply(it) }, onFailure = { e ->
                     _ui.update { it.copy(loading = false, error = e.apiErrorMessage()) }
                 })

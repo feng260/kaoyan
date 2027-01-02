@@ -207,3 +207,23 @@ test('个人额度耗尽优先于月度预算报错', async () => {
     }
   })
 })
+test('个人额度在途不复查:入口有余额就放行,生成中余额耗尽也不中断(可超支)', async () => {
+  await withQuotaFlag(true, async () => {
+    const { gate } = await load()
+    let balance = 1_000
+    let resolveCalls = 0
+    let finished = false
+    const ctx = ctxFor()
+    await gate({
+      resolveAccess: async () => { resolveCalls += 1; return ownerAccess(balance) },
+      ownerMonthlyTokens: async () => 0,
+    })(ctx, async () => {
+      // 在途生成一次消耗十几万,入口余额只有 1000;中途扣成 0 也不会被再次拦下
+      balance = 0
+      assert.equal(ctx.state.aiAccess.quota.balance, 1_000)
+      finished = true
+    })
+    assert.equal(finished, true)
+    assert.equal(resolveCalls, 1)
+  })
+})

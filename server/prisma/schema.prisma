@@ -48,6 +48,7 @@ model User {
   llmKey      UserLlmKey?
   checkins    AiCheckin[]
   quotaLedger AiQuotaLedger[]
+  funnelEvents AiFunnelEvent[]
 
   @@map("users")
 }
@@ -467,4 +468,20 @@ model AiQuotaLedger {
 
   @@index([userGuid, createdAt])
   @@map("ai_quota_ledger")
+}
+
+/// AI 转化漏斗事件:进 AI 设置页 / 保存自带 Key 成功或失败,供 scripts/metrics.ts 算四个数
+model AiFunnelEvent {
+  id        Int      @id @default(autoincrement())
+  userGuid  String   @db.VarChar(36)
+  event     String   @db.VarChar(32) // settings_view / key_save_ok / key_save_fail
+  detail    String?  @db.VarChar(64) // 失败原因,如 BYOK_VERIFY_FAILED:KEY_INVALID
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userGuid], references: [guid], onDelete: Cascade)
+
+  @@index([userGuid, event, createdAt])
+  @@index([event, createdAt])
+  @@index([createdAt])
+  @@map("ai_funnel_events")
 }

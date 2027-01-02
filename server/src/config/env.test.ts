@@ -12,9 +12,9 @@ async function loadEnvModule() {
   return import('./env')
 }
 
-test('AI 额度默认值:welcome 100 万 / checkin 0 / 月上限 2000 万', async () => {
+test('AI 额度默认值:welcome 30 万 / checkin 0 / 月上限 2000 万', async () => {
   const { env } = await loadEnvModule()
-  assert.equal(env.ai.welcomeTokens, 1_000_000)
+  assert.equal(env.ai.welcomeTokens, 300_000)
   assert.equal(env.ai.checkinTokens, 0)
   assert.equal(env.ai.ownerMonthlyTokenLimit, 20_000_000)
 })

@@ -49,12 +49,12 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-日拱 <no-reply@sunpush.top>}
-      INVITE_CODES: ${INVITE_CODES:-}
+      INVITE_CODES: ${INVITE_CODES:?请在 server/.env 中配置 INVITE_CODES(邀测期注册必填)}
       AI_ALERT_DAILY_TOKENS: ${AI_ALERT_DAILY_TOKENS:-8000000}
       AI_ALERT_JOB_TOKENS: ${AI_ALERT_JOB_TOKENS:-500000}
       ALERT_EMAIL: ${ALERT_EMAIL:-}
       AI_QUOTA_ENABLED: ${AI_QUOTA_ENABLED:-false}
-      AI_WELCOME_TOKENS: ${AI_WELCOME_TOKENS:-1000000}
+      AI_WELCOME_TOKENS: ${AI_WELCOME_TOKENS:-300000}
       AI_CHECKIN_TOKENS: ${AI_CHECKIN_TOKENS:-0}
       AI_OWNER_MONTHLY_TOKEN_LIMIT: ${AI_OWNER_MONTHLY_TOKEN_LIMIT:-20000000}
       AI_QUOTA_CAP: ${AI_QUOTA_CAP:-5000000}
@@ -62,6 +62,8 @@ services:
       AI_KEY_SECRET: ${AI_KEY_SECRET:-}
       # 知识库 + syllabus 排期总开关；关闭时行为与旧版完全一致，开启后新生成计划走章节级排期
       PLAN_KB_ENABLED: ${PLAN_KB_ENABLED:-false}
+      # 应用内反馈与崩溃上报落盘目录；不挂卷容器重建会丢历史记录
+      FEEDBACK_DIR: ${FEEDBACK_DIR:-/app/data/feedback}
       # 3000 只绑定 127.0.0.1,前面是 Caddy(会覆写来源 IP 头),可以信任代理头:
       # Caddy 覆写 X-Forwarded-For / X-Real-IP,客户端无法伪造来源 IP 绕过限流
       TRUST_PROXY: "true"
@@ -70,6 +72,8 @@ services:
     volumes:
       # 管理端上传的 APK 落在 /app/releases,不挂卷会在容器重建后全部丢失
       - releases-data:/app/releases
+      # 反馈/崩溃 JSONL 持久化
+      - feedback-data:/app/data/feedback
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
       interval: 30s
@@ -87,3 +91,4 @@ services:
 volumes:
   mysql-data:
   releases-data:
+  feedback-data:

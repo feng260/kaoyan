@@ -108,7 +108,7 @@ class MineViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshAiConfig() {
         viewModelScope.launch {
             // 只在拿到新值时才覆盖:后来的失败不能把已显示好的副标题打回静态文案
-            val next = runCatching { ApiClient.api().getAiConfig(deviceUtcOffsetMinutes()) }.getOrNull()
+            val next = runCatching { ApiClient.api().getAiConfig(deviceUtcOffsetMinutes(), null) }.getOrNull()
             if (next != null) aiConfig.value = next
         }
     }

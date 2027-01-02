@@ -42,6 +42,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 
+/** 计划生成成功页是否提示去 AI 设置填自己的 Key:只有确认用站长模型(owner)才提示 */
+internal fun shouldShowByokHint(mode: String?): Boolean = mode == "owner"
+
 /** 草稿只在本页面预览；确认成功前不向计划页发送刷新事件。 */
 enum class InterviewPhase { LOADING, NEED_PROFILE, CHATTING, DRAFT, SUCCESS }
 
@@ -131,7 +134,9 @@ data class InterviewUiState(
     /** 用量详情弹层是否可见 */
     val showUsageSheet: Boolean = false,
     /** 最近一次生成(异步或同步回退)的 token 消耗:草稿预览展示 */
-    val jobUsage: UsageSummaryDto? = null
+    val jobUsage: UsageSummaryDto? = null,
+    /** 计划生成成功页:给用站长模型的用户提示去填自己的 Key(读取模式失败时不提示) */
+    val showByokHint: Boolean = false
 ) {
     // compressing 也算忙:压缩在飞的时候再发一轮消息,服务端按旧游标折叠,
     // 本地会把同一批对话重复折进摘要(fold cursor 错位),所以必须互斥。
@@ -759,12 +764,19 @@ class PlanInterviewViewModel(app: Application) : AndroidViewModel(app) {
     fun confirm() {
         val draft = _ui.value.plan?.takeIf { _ui.value.canConfirm } ?: return
         viewModelScope.launch {
-            _ui.update { it.copy(confirming = true, error = null) }
+            _ui.update { it.copy(confirming = true, error = null, showByokHint = false) }
             runCatching { ApiClient.api().confirmPlan(draft.id).plan?.takeIf { it.status == "active" }
                 ?: error("服务端没有返回生效计划") }.fold({ active ->
                 _ui.update { it.copy(phase = InterviewPhase.SUCCESS, plan = active, confirming = false) }
                 // 计划已生效，面谈存档用完即弃：下次进来该从新计划出发，而不是看到一份过期对话
                 persist()
+                // 用站长模型生成首份计划的用户,提示以后调整走自己的 Key(已有 BYOK / 读取失败不打扰)
+                viewModelScope.launch {
+                    val config = runCatching {
+                        ApiClient.api().getAiConfig(deviceUtcOffsetMinutes(), null)
+                    }.getOrNull()
+                    _ui.update { it.copy(showByokHint = shouldShowByokHint(config?.mode)) }
+                }
             }, { e ->
                 _ui.update { it.copy(confirming = false, error = "确认失败(${e.userMessage()})，草稿仍可查看，请重试") }
             })

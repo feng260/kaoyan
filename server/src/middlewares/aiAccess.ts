@@ -31,6 +31,9 @@ const quotaEnabled = (): boolean => (process.env.AI_QUOTA_ENABLED ?? 'false') ==
 /**
  * AI 入口的准入闸门:解析本次用哪套模型配置,并在个人额度耗尽或站长月度预算到线时拦截。
  * 必须注册在 requireAuth 之后、aiUsageMeter 之前。
+ *
+ * 在途不复查(产品口径):只在请求入口检查一次;入口有余额/预算就放行,任务执行期间即使消耗
+ * 超过余额也照常跑完(同步生成与后台 jobs 生成都一样),结束后扣减封底为 0,允许这一单超支。
  */
 export function aiAccessGate(deps: AiAccessDeps = {}) {
   return async (ctx: Context, next: Next) => {

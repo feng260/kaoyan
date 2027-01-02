@@ -7,6 +7,7 @@ import { byokConfigured } from '../../config/env'
 import { normalizeUtcOffset } from '../usage/service'
 import { aiService } from './service'
 import { BYOK_PROVIDERS, PLAN_GENERATE_ESTIMATE_TOKENS } from './providers'
+import { recordAiFunnelEvent } from './funnel'
 
 const router = new Router({ prefix: '/api/v1/ai' })
 
@@ -28,6 +29,8 @@ router.get('/config', requireAuth, async ctx => {
   const userGuid = ctx.state.auth!.userGuid
   const offset = normalizeUtcOffset(ctx.query.utcOffsetMinutes)
   const access = await aiService.resolveAccess(userGuid, offset)
+  // 「我的」页也会拉 /ai/config 做入口副标题,只有 AI 设置页带 view=settings,才算进了 AI 设置
+  if (ctx.query.view === 'settings') void recordAiFunnelEvent(userGuid, 'settings_view')
   ctx.body = {
     mode: access.mode,
     byokAvailable: byokConfigured(),
@@ -58,7 +61,16 @@ router.put('/key', requireAuth, keyLimit, async ctx => {
   const parsed = keySchema.safeParse(ctx.request.body ?? {})
   if (!parsed.success) throw new ApiError(400, 'INVALID_PARAMS', '接口地址、模型名或密钥格式不合法')
   const userGuid = ctx.state.auth!.userGuid
-  await aiService.saveKey(userGuid, parsed.data)
+  try {
+    await aiService.saveKey(userGuid, parsed.data)
+  } catch (error) {
+    const detail = error instanceof ApiError
+      ? [error.code, (error.details as { code?: string } | undefined)?.code].filter(Boolean).join(':')
+      : 'UNKNOWN'
+    void recordAiFunnelEvent(userGuid, 'key_save_fail', detail)
+    throw error
+  }
+  void recordAiFunnelEvent(userGuid, 'key_save_ok')
   ctx.body = { byok: await aiService.getKeySummary(userGuid), serverTime: Date.now() }
 })
 

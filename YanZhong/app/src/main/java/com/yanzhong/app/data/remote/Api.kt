@@ -388,7 +388,9 @@ data class ProviderDto(
     val id: String = "",
     val name: String = "",
     val baseUrl: String = "",
-    val models: List<String> = emptyList()
+    val models: List<String> = emptyList(),
+    /** 注册后通常有免费额度/免费小模型(以官网为准);旧服务端不返回时按 false */
+    val freeQuota: Boolean = false
 )
 
 @Serializable
@@ -472,6 +474,8 @@ data class SlimToggleResp(
 @Serializable
 data class PlanDocumentResp(
     val document: PlanDocumentDto? = null,
+    /** 计划来源:ai / rule(内置模板);旧服务端不返回时为 null */
+    val source: String? = null,
     val usage: UsageSummaryDto? = null,
     val serverTime: Long = 0
 )
@@ -1321,9 +1325,12 @@ interface YanzhongApi {
     @GET("api/v1/usage/ai")
     suspend fun getAiUsage(@Query("utcOffsetMinutes") utcOffsetMinutes: Int): AiUsageResp
 
-    /** AI 设置:当前模式、额度、已保存的自带 Key 摘要与厂商预设 */
+    /** AI 设置:当前模式、额度、已保存的自带 Key 摘要与厂商预设;view=settings 时服务端记为「进过 AI 设置页」 */
     @GET("api/v1/ai/config")
-    suspend fun getAiConfig(@Query("utcOffsetMinutes") utcOffsetMinutes: Int): AiConfigResp
+    suspend fun getAiConfig(
+        @Query("utcOffsetMinutes") utcOffsetMinutes: Int,
+        @Query("view") view: String?
+    ): AiConfigResp
 
     /** 每日签到领额度;当天重复调用不报错 */
     @POST("api/v1/ai/checkin")
@@ -1420,6 +1427,21 @@ class AuthInterceptor : Interceptor {
     }
 }
 
+/** 记录最近一次非 2xx 响应的业务错误码(供意见反馈附带);解析失败静默忽略,绝不影响请求 */
+class ErrorCodeInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val response = chain.proceed(chain.request())
+        if (!response.isSuccessful) {
+            runCatching {
+                parseErrorCode(response.peekBody(64 * 1024).string())?.let {
+                    LastApiError.record(response.code, it)
+                }
+            }
+        }
+        return response
+    }
+}
+
 object ApiClient {
     @Volatile private var cached: Pair<String, YanzhongApi>? = null
     @Volatile private var cachedAi: Pair<String, YanzhongApi>? = null
@@ -1477,6 +1499,7 @@ object ApiClient {
             .readTimeout(readSeconds, TimeUnit.SECONDS)
             .writeTimeout(writeSeconds, TimeUnit.SECONDS)
             .addInterceptor(AuthInterceptor())
+            .addInterceptor(ErrorCodeInterceptor())
             .authenticator { _: Route?, response: Response ->
                 if (response.request.url.encodedPath.contains("/auth/refresh")) return@authenticator null
                 // 单飞串行化 refresh 轮换:并发 401 时避免多个请求用同一 refresh 各自轮换导致互相吊销
