@@ -1,12 +1,15 @@
 import { PrismaClient } from '@prisma/client'
-import { summarizeFunnel, type FunnelEventRow } from '../src/modules/ai/funnel'
+// 从编译产物导入:生产镜像只带 dist,不带 src
+import { summarizeFunnel, type FunnelEventRow } from '../dist/modules/ai/funnel'
 
 /**
  * 内测四个数:直接查库出结果,不引入任何统计 SDK。
  *
- * 用法(在 server 目录):
- *   npx tsx scripts/metrics.ts              # 全量
- *   npx tsx scripts/metrics.ts 2026-12-01   # 只看这天之后注册的用户
+ * 用法(在 server 目录,先 npm run build 生成 dist):
+ *   npm run metrics                        # 全量
+ *   npm run metrics -- 2026-12-01          # 只看这天之后注册的用户
+ * 生产容器内:
+ *   docker compose exec -T api npx tsx scripts/metrics.ts
  *
  * 口径写在每一项旁边,改口径就改这里,别在别处另算一套。
  */
